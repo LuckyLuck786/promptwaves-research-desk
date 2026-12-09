@@ -1,5 +1,7 @@
-"""Citation verification. A claim survives only if its quote is really in the cited
-document and every number in the claim appears in that quote. Unsourced = hallucination."""
+"""Citation verification: a claim survives only if its quote is really in the cited document.
+
+Every number in the claim must also appear in that quote. Unsourced = hallucination.
+"""
 
 from __future__ import annotations
 
@@ -22,8 +24,10 @@ DIGIT_COMMA = re.compile(r"(?<=\d),(?=\d)")
 FRAMING = re.compile(
     r"nifty\s*50|\d+\s*(?:-|\s)?(?:trading[- ])?(?:day|week|month|year)s?\b|\bq[1-4]\b|\bfy\s?\d+", re.IGNORECASE
 )
-HYPHENS = "‐‑‒–—−"  # models often write non-breaking or typographic hyphens
-TRANSLATE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "₹": "rs ", **{h: "-" for h in HYPHENS}})
+# Models often write non-breaking or typographic hyphens and curly quotes; escaped so they stay visible here.
+HYPHENS = "\u2010\u2011\u2012\u2013\u2014\u2212"
+QUOTES = {"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"', "\u20b9": "rs "}
+TRANSLATE = str.maketrans({**QUOTES, **dict.fromkeys(HYPHENS, "-")})
 
 
 @dataclass
@@ -59,7 +63,7 @@ def _numbers(text: str) -> list[float]:
 
 
 def _find_quote(quote: str, text: str) -> str | None:
-    """The matching passage of `text` (both normalized), allowing small copying slips."""
+    """Find the matching passage of `text` (both normalized), allowing small copying slips."""
     if quote in text:
         return quote
     m = SequenceMatcher(None, text, quote, autojunk=False).find_longest_match(0, len(text), 0, len(quote))
@@ -67,12 +71,14 @@ def _find_quote(quote: str, text: str) -> str | None:
 
 
 def _find_pieces(quote: str, text: str) -> list[str]:
-    """Every checkable piece of a stitched quote, or [] if any piece is not in the text.
-    Pieces too short to check are dropped, so numbers in them cannot support the claim."""
+    """Find every checkable piece of a stitched quote, or [] if any piece is not in the text.
+
+    Pieces too short to check are dropped, so numbers in them cannot support the claim.
+    """
     pieces = [p.strip(" .;") for p in QUOTE_PIECES.split(quote)]
     pieces = [p for p in pieces if len(p) >= MIN_QUOTE_CHARS]
-    found = [_find_quote(p, text) for p in pieces]
-    return found if len(pieces) > 1 and all(found) else []
+    found = [match for p in pieces if (match := _find_quote(p, text))]
+    return found if len(pieces) > 1 and len(found) == len(pieces) else []
 
 
 def verify(claim: Claim, docs: dict[str, Document]) -> Claim:

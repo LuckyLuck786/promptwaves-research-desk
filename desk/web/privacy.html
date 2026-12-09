@@ -16,7 +16,7 @@
     <p>No accounts, no cookies, no analytics, no tracking. The only data the site stores is what you type into the live feed and the analyses it produces.</p>
     <p>To stop abuse, the server keeps your IP address in memory for up to 10 minutes to count requests to the analysis, feed and explanation endpoints. Google Cloud Run, which hosts the site, keeps standard request logs that include IP addresses.</p>
     <h2>Where it goes</h2>
-    <p>Feed items and analyses live in the server's memory and disappear when the server restarts. To run an analysis, the accepted evidence (public market data, news and feed items that passed screening) is sent to AI model providers through their APIs:</p>
+    <p>Feed items and analyses are saved in a private Google Cloud Storage bucket in Mumbai (asia-south1), so a restart does not lose them. Please do not type personal details into the feed. To run an analysis, the accepted evidence (public market data, news and feed items that passed screening) is sent to AI model providers through their APIs:</p>
     <ul>
       <li>Groq, for the open-weight gpt-oss models.</li>
       <li>The Vercel AI Gateway, which passes requests to Google (Gemini), DeepSeek and OpenAI (GPT-5) models.</li>

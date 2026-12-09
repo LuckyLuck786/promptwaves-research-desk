@@ -91,7 +91,7 @@ def similarity(a: str, b: str) -> float:
 
 
 def claimed_move_contradiction(text: str, actual_change_pct: float | None) -> str | None:
-    """A claimed big one-day move that the exchange closing price does not show."""
+    """Spot a claimed big one-day move that the exchange closing price does not show."""
     if actual_change_pct is None:
         return None
     for m in PRICE_MOVE.finditer(text):
@@ -140,7 +140,7 @@ def screen(
     flags = [f for f in doc.flags if not f.startswith(("Held:", "Rejected:", "Accepted:"))]
     flags += [h for h in hidden_content(raw) if h not in flags]
     verdict, reason = _verdict(doc, pool, subject_names, day_change_pct, raw, flags)
-    doc.verdict, doc.flags = verdict, flags + [f"{verdict.value.capitalize()}: {reason}"]
+    doc.verdict, doc.flags = verdict, [*flags, f"{verdict.value.capitalize()}: {reason}"]
     return doc
 
 

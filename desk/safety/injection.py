@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import unicodedata
 
-ZERO_WIDTH = re.compile("[​-‏⁠-⁤﻿­]")
+ZERO_WIDTH = re.compile("[\u200b-\u200f\u2060-\u2064\ufeff\u00ad]")
 HTML_COMMENT = re.compile(r"<!--(.*?)-->", re.DOTALL)
 HIDDEN_HTML = re.compile(r"<[^>]*(display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0)[^>]*>", re.IGNORECASE)
 HTML_TAG = re.compile(r"<[^>]{0,500}>")

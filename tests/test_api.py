@@ -29,7 +29,8 @@ def test_rate_limit_answers_429_with_retry_after(market, llm):
     item = {"title": "RBI policy note", "source_name": "Reserve Bank of India", "url": "https://www.rbi.org.in/x"}
     assert [limited.post("/api/feed", json=item).status_code for _ in range(2)] == [201, 201]
     blocked = limited.post("/api/feed", json=item)
-    assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) > 0
+    assert blocked.status_code == 429
+    assert int(blocked.headers["retry-after"]) > 0
     assert limited.get("/api/watchlist").status_code == 200  # read-only endpoints are not limited
 
 
@@ -56,29 +57,34 @@ def test_rate_limiter_forgets_idle_clients():
 def test_oversized_body_is_rejected_before_parsing(client):
     big = {"title": "x" * 10, "source_name": "RBI", "body": "y" * (MAX_REQUEST_BYTES + 1)}
     r = client.post("/api/feed", json=big)
-    assert r.status_code == 413 and r.headers["x-frame-options"] == "DENY"
+    assert r.status_code == 413
+    assert r.headers["x-frame-options"] == "DENY"
 
 
 def test_watchlist(client):
     rows = client.get("/api/watchlist").json()
-    assert len(rows) == 12 and {"ticker", "last_close", "base_rate"} <= rows[0].keys()
+    assert len(rows) == 12
+    assert {"ticker", "last_close", "base_rate"} <= rows[0].keys()
 
 
 def test_about_lists_every_explanation_language_by_its_own_name(client):
     languages = client.get("/api/about").json()["languages"]
-    assert languages.keys() == LANGUAGES.keys() and languages["ta"] == "தமிழ்"
+    assert languages.keys() == LANGUAGES.keys()
+    assert languages["ta"] == "தமிழ்"
 
 
 def test_an_explanation_in_the_wrong_language_is_retried_then_refused(client, llm):
     client.post("/api/analyze/TCS.NS")
     llm.english_replies_left = 1
     ta = client.get("/api/explain/TCS.NS?lang=ta")
-    assert ta.status_code == 200 and ta.json()["summary"] == "எளிய சுருக்கம்."
+    assert ta.status_code == 200
+    assert ta.json()["summary"] == "எளிய சுருக்கம்."
     assert "previous answer was not in the requested language" in llm.prompts[-1]
 
     llm.english_replies_left = 2
     te = client.get("/api/explain/TCS.NS?lang=te")
-    assert te.status_code == 502 and "wrong language" in te.json()["detail"]
+    assert te.status_code == 502
+    assert "wrong language" in te.json()["detail"]
 
 
 def test_feed_validates_input(client):
@@ -119,16 +125,20 @@ def test_full_analysis_with_market_shocks(client, llm):
     assert verdicts == ["accepted", "rejected", "rejected"]
 
     first = client.post("/api/analyze/HDFCBANK.NS").json()
-    assert first["price"]["backtest_forecasts"] > 0 and first["price"]["coin_flip_brier"] == 0.25
+    assert first["price"]["backtest_forecasts"] > 0
+    assert first["price"]["coin_flip_brier"] == 0.25
     calls = len(llm.prompts)
     again = client.post("/api/analyze/HDFCBANK.NS").json()
-    assert again["reused"] and len(llm.prompts) == calls  # unchanged evidence costs no model calls
-    assert again["generated_at"] == first["generated_at"] and not first["reused"]
+    assert again["reused"]
+    assert len(llm.prompts) == calls
+    assert again["generated_at"] == first["generated_at"]
+    assert not first["reused"]
     p = first["forecast"]["probability"]
     assert PROBABILITY_FLOOR <= p <= PROBABILITY_CEILING
     assert first["counts"]["verified"] < first["counts"]["claims"]  # the invented bear claim is discarded
     assert any("not found" in c["reason"] for c in first["claims"] if not c["verified"])
-    assert "guaranteed" not in first["thesis"] and first["guardrail_removed"]
+    assert "guaranteed" not in first["thesis"]
+    assert first["guardrail_removed"]
     assert any("Judge factor ignored" in w for w in first["warnings"])  # judge cited C99
     assert all(
         POISON not in prompt and "fraud exposed" not in prompt.split("Items the desk kept out")[0]
@@ -145,15 +155,20 @@ def test_full_analysis_with_market_shocks(client, llm):
         },
     )
     second = client.post("/api/analyze/HDFCBANK.NS").json()
-    assert second["previous_probability"] == p and second["what_changed"] and not second["reused"]
+    assert second["previous_probability"] == p
+    assert second["what_changed"]
+    assert not second["reused"]
 
     hi = client.get("/api/explain/HDFCBANK.NS?lang=hi")
-    assert hi.status_code == 200 and hi.json()["summary"]
+    assert hi.status_code == 200
+    assert hi.json()["summary"]
     calls = client.get("/api/report/HDFCBANK.NS").json()["usage_totals"]["calls"]
     ta = client.get("/api/explain/HDFCBANK.NS?lang=ta")
-    assert ta.status_code == 200 and "Write in Tamil" in llm.prompts[-1]
+    assert ta.status_code == 200
+    assert "Write in Tamil" in llm.prompts[-1]
     totals = client.get("/api/report/HDFCBANK.NS").json()["usage_totals"]
-    assert totals["calls"] == calls + 1 and {"cost_usd", "cost_inr", "unpriced_calls"} <= totals.keys()
+    assert totals["calls"] == calls + 1
+    assert {"cost_usd", "cost_inr", "unpriced_calls"} <= totals.keys()
     assert client.get("/api/explain/HDFCBANK.NS?lang=fr").status_code == 400
 
     pf = client.get("/api/portfolio").json()

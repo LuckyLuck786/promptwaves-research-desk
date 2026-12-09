@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
 from enum import StrEnum
+from typing import Any
 
 
 class Trust(StrEnum):
@@ -39,6 +40,13 @@ class Document:
     verdict: Verdict = Verdict.ACCEPTED
     flags: list[str] = field(default_factory=list)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Return the document as plain JSON-ready data."""
         return asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> Document:
+        """Rebuild a document saved with `to_dict`. Unknown fields or values raise, so damaged data is never used."""
+        return cls(
+            **{**data, "trust": Trust(data["trust"]), "verdict": Verdict(data["verdict"]), "flags": list(data["flags"])}
+        )

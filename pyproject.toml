@@ -11,6 +11,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "mypy==1.19.1",
     "pytest==9.2.0",
     "pytest-cov==7.0.0",
     "ruff==0.14.9",
@@ -21,17 +22,39 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-# pycodestyle (including the 120-character line limit), pyflakes, bugbear, bandit security checks,
-# pyupgrade, simplify, import order, docstrings on public code, function complexity,
-# no unnamed magic numbers, performance anti-patterns
-select = ["E", "F", "W", "B", "S", "UP", "SIM", "I", "D1", "C90", "PLR2004", "PERF"]
-ignore = ["D105", "D107"]  # dunder methods explain themselves
+# pycodestyle (including the 120-character line limit), pyflakes, bugbear, bandit security checks, pyupgrade,
+# simplify, import order, docstrings, complexity, pylint, type annotations, timezone-aware dates, comprehensions,
+# pytest style, async pitfalls, returns, unused arguments, pathlib, commented-out code, naming, no print,
+# pandas pitfalls, boolean traps, exception handling, logging calls and ruff's own checks
+select = [
+    "E", "F", "W", "B", "S", "UP", "SIM", "I", "D", "C90", "PL", "PERF", "ANN", "DTZ", "PIE", "C4", "RUF",
+    "PT", "ASYNC", "RET", "ARG", "PTH", "ERA", "N", "T20", "PD", "FBT", "TRY", "RSE", "TID", "LOG", "G",
+]
+ignore = [
+    "D105", "D107",  # dunder methods explain themselves
+    "TRY003",  # error messages carry the context a user needs, so they are written where they are raised
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "pep257"
+
+[tool.ruff.lint.pylint]
+max-args = 6
 
 [tool.ruff.lint.mccabe]
 max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
-"tests/*" = ["S101", "S105", "S106", "D1", "PLR2004"]  # asserts, fake keys and literal expectations are fine in tests
+# Asserts, fake keys, literal expectations and unannotated test functions are fine in tests,
+# and fakes keep the parameter names of the interfaces they stand in for.
+"tests/*" = ["S101", "S105", "S106", "D1", "PLR2004", "ANN", "ARG002"]
+
+[tool.mypy]
+python_version = "3.12"
+files = ["desk"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

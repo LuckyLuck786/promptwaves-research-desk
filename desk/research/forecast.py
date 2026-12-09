@@ -11,6 +11,7 @@ import math
 from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 
+from desk.clock import market_today
 from desk.config import (
     BENCHMARK_NAME,
     COIN_FLIP,
@@ -73,7 +74,7 @@ def _sigmoid(x: float) -> float:
 
 
 def combine(base_rate: float, factors: list[Factor]) -> float:
-    """Base rate plus capped evidence shifts, clipped away from certainty."""
+    """Move the base rate by capped evidence shifts, clipped away from certainty."""
     raw = [
         f.direction * min(max(f.weight, 0), MAX_FACTOR_WEIGHT) * LOGIT_STEP_PER_WEIGHT * TRUST_MULTIPLIER[f.trust]
         for f in factors
@@ -92,7 +93,7 @@ def make_forecast(
 ) -> Forecast:
     """Combine the base rate and weighted factors into a dated forecast."""
     p = combine(base_rate, factors)
-    made = today or date.today()
+    made = today or market_today()
     direction = "outperform" if p >= COIN_FLIP else "underperform"
     pct = round(p * 100)
     return Forecast(

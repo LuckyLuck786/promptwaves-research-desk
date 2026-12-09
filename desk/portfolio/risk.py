@@ -1,5 +1,7 @@
-"""Risk-managed paper portfolio: long-only, position and sector caps, a drawdown limit,
-historical VaR and scenario stress tests. Paper money only; nothing is ever traded."""
+"""Risk-managed paper portfolio. Paper money only; nothing is ever traded.
+
+Long-only, with position and sector caps, a drawdown limit, historical VaR and scenario stress tests.
+"""
 
 from __future__ import annotations
 
@@ -68,7 +70,7 @@ def _cap_positions(w: pd.Series) -> pd.Series:
 
 def _cap_sectors(w: pd.Series, sectors: dict[str, str]) -> pd.Series:
     w = w.copy()
-    for sector in set(sectors[t] for t in w.index):
+    for sector in {sectors[t] for t in w.index}:
         members = [t for t in w.index if sectors[t] == sector]
         total = w[members].sum()
         if total > MAX_SECTOR_WEIGHT:
@@ -142,7 +144,7 @@ def build_portfolio(probabilities: dict[str, float], researched: set[str], close
         )
 
     invested = sum(h["value_inr"] for h in holdings)
-    sector_weights = {}
+    sector_weights: dict[str, float] = {}
     for h in holdings:
         sector_weights[h["sector"]] = round(sector_weights.get(h["sector"], 0) + h["weight"], 4)
     largest = max((h["weight"] for h in holdings), default=0.0)

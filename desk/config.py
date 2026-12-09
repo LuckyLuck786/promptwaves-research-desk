@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from pathlib import Path
 
 # --- LLM providers ---------------------------------------------------------
 GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
@@ -116,3 +117,9 @@ def load_settings() -> Settings:
         gateway_model=os.environ.get("AI_GATEWAY_MODEL", DEFAULT_GATEWAY_MODEL).strip(),
         gateway_judge_model=os.environ.get("AI_GATEWAY_JUDGE_MODEL", DEFAULT_GATEWAY_JUDGE_MODEL).strip(),
     )
+
+
+def load_state_path() -> Path | None:
+    """Return where live state is saved between restarts (`STATE_PATH`), or None to keep it in memory only."""
+    value = os.environ.get("STATE_PATH", "").strip()
+    return Path(value) if value else None

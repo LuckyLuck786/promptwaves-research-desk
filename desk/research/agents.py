@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from typing import Any
 
 from desk.config import BENCHMARK_NAME, FORECAST_HORIZON_LABEL
 from desk.evidence.models import Document
@@ -157,7 +158,7 @@ def judge_prompt(
     return system, user
 
 
-def explain_prompt(language: str, payload: dict, insist: bool = False) -> tuple[str, str]:
+def explain_prompt(language: str, payload: dict[str, Any], *, insist: bool = False) -> tuple[str, str]:
     """System and user prompts for the plain-language explanation in one language.
 
     `insist` is set on a retry after a reply came back in the wrong language.

@@ -40,8 +40,12 @@ def test_sentiment_document_counts_only_this_stock_and_is_citable():
         news("PX-1", "Prices rally", kind="price_stats"),
     ]
     doc = sentiment_document(STOCK, docs, today=date(2026, 12, 10))
-    assert doc.id == f"SN-{STOCK.symbol}" and doc.trust == Trust.MEDIA and doc.verdict == Verdict.ACCEPTED
-    assert "1 of 3 screened headlines" in doc.text and "NW-4" not in doc.text and "PX-1" not in doc.text
+    assert doc.id == f"SN-{STOCK.symbol}"
+    assert doc.trust == Trust.MEDIA
+    assert doc.verdict == Verdict.ACCEPTED
+    assert "1 of 3 screened headlines" in doc.text
+    assert "NW-4" not in doc.text
+    assert "PX-1" not in doc.text
     assert "Net headline tone is +0.00" in doc.text
     checked = verify(
         Claim(

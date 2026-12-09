@@ -16,43 +16,49 @@ function readAloud(x, lang) {
   return listenButton(() => spoken(x), lang);
 }
 
+function languageButtons(current, onChoose) {
+  return el(
+    "div",
+    { class: "lang", role: "group", "aria-label": "Explanation language" },
+    Object.entries(state.languages).map(([code, label]) =>
+      el("button", {
+        class: "btn small",
+        type: "button",
+        text: label,
+        lang: code,
+        "aria-pressed": String(current === code),
+        onclick: () => onChoose(code),
+      }),
+    ),
+  );
+}
+
+function header(x, current, onChoose) {
+  return el(
+    "div",
+    { class: "row between" },
+    el("h3", { text: "In plain language" }),
+    el("div", { class: "lang" }, languageButtons(current, onChoose), readAloud(x, current)),
+  );
+}
+
+// lang marks the model's text so screen readers switch to the right voice.
+function explanationText(x, lang) {
+  const labelled = (label, text) => el("p", {}, el("strong", { text: label }), el("span", { lang, text }));
+  return [
+    el("p", { text: x.summary, lang }),
+    labelled("What the number means: ", x.what_the_number_means),
+    labelled("Watch out: ", x.watch_out),
+    el("p", { class: "small muted", text: x.disclosure }),
+  ];
+}
+
 export function explainBox(report) {
   const box = el("div", { class: "box" });
   let current = "en";
-
-  const languageButtons = () =>
-    el(
-      "div",
-      { class: "lang", role: "group", "aria-label": "Explanation language" },
-      Object.entries(state.languages).map(([code, label]) =>
-        el("button", {
-          class: "btn small",
-          type: "button",
-          text: label,
-          lang: code,
-          "aria-pressed": String(current === code),
-          onclick: () => choose(code),
-        }),
-      ),
-    );
-  const header = (x) =>
-    el(
-      "div",
-      { class: "row between" },
-      el("h3", { text: "In plain language" }),
-      el("div", { class: "lang" }, languageButtons(), readAloud(x, current)),
-    );
-  // lang marks the model's text so screen readers switch to the right voice.
-  const labelled = (label, text) => el("p", {}, el("strong", { text: label }), el("span", { lang: current, text }));
-  const render = (x) =>
-    box.replaceChildren(
-      header(x),
-      el("p", { text: x.summary, lang: current }),
-      labelled("What the number means: ", x.what_the_number_means),
-      labelled("Watch out: ", x.watch_out),
-      el("p", { class: "small muted", text: x.disclosure }),
-    );
-  const fail = (message) => box.replaceChildren(header(null), el("p", { class: "status error", text: message }));
+  const render = (x) => box.replaceChildren(header(x, current, choose), ...explanationText(x, current));
+  const fail = (message) =>
+    box.replaceChildren(header(null, current, choose), el("p", { class: "status error", text: message }));
 
   async function choose(code) {
     stopSpeaking();

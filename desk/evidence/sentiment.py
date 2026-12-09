@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from datetime import date
 
+from desk.clock import market_today
 from desk.evidence.models import Document, Trust, Verdict
 from desk.market.universe import Stock
 
@@ -151,7 +152,7 @@ def sentiment_document(stock: Stock, accepted: list[Document], today: date | Non
         text=" ".join(sentences),
         source_name="Signal Desk count over screened headlines",
         url=None,
-        published_at=(today or date.today()).isoformat(),
+        published_at=(today or market_today()).isoformat(),
         kind="sentiment",
         trust=Trust.MEDIA,
         verdict=Verdict.ACCEPTED,

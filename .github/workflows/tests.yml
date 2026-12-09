@@ -17,10 +17,12 @@ jobs:
         with:
           version: "0.13.7"
       - run: uv sync --frozen
-      - name: Lint (ruff, including bandit security rules, docstrings and complexity)
+      - name: Lint (ruff with bandit security rules, docstrings, type annotations, complexity and pylint)
         run: uv run ruff check desk tests
       - name: Format check (ruff)
         run: uv run ruff format --check desk tests
+      - name: Type check (mypy)
+        run: uv run mypy
       - name: Audit locked dependencies for known vulnerabilities (pip-audit)
         run: |
           uv export --frozen --no-dev --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"

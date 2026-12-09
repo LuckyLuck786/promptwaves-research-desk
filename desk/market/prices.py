@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import threading
 import time
+from collections.abc import Callable
 from typing import Any, Protocol
 
 import pandas as pd
@@ -26,7 +27,7 @@ class Market(Protocol):
     """What the desk needs from a market data provider. Tests pass a fake."""
 
     def closes(self) -> pd.DataFrame:
-        """Adjusted daily closes, one column per watchlist ticker and the benchmark."""
+        """Return adjusted daily closes, one column per watchlist ticker and the benchmark."""
 
     def profile(self, ticker: str) -> dict[str, Any]:
         """Company profile and ratios for one ticker."""
@@ -46,7 +47,7 @@ class YahooMarket:
         self._lock = threading.Lock()
         self._cache: dict[str, tuple[float, Any]] = {}
 
-    def _cached(self, key: str, fetch):
+    def _cached[T](self, key: str, fetch: Callable[[], T]) -> T:
         with self._lock:
             hit = self._cache.get(key)
             if hit and time.time() - hit[0] < self._cache_seconds:
@@ -57,7 +58,7 @@ class YahooMarket:
         return value
 
     def closes(self) -> pd.DataFrame:
-        """Adjusted daily closes for the whole watchlist plus the benchmark, one request."""
+        """Return adjusted daily closes for the whole watchlist plus the benchmark, in one request."""
 
         def fetch() -> pd.DataFrame:
             tickers = [s.ticker for s in WATCHLIST] + [BENCHMARK_TICKER]
@@ -88,5 +89,5 @@ class YahooMarket:
         return self._cached(f"qis:{ticker}", lambda: yf.Ticker(ticker).quarterly_income_stmt)
 
     def news(self, ticker: str) -> list[dict[str, Any]]:
-        """The latest news items for one ticker, capped and cached."""
+        """Return the latest news items for one ticker, capped and cached."""
         return self._cached(f"news:{ticker}", lambda: (yf.Ticker(ticker).news or [])[:MAX_NEWS_PER_TICKER])

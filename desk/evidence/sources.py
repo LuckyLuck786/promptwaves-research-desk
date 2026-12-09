@@ -103,7 +103,7 @@ def classify(source_name: str, url: str | None) -> tuple[Trust, list[str]]:
         flags.append(
             f'Claims to come from an official body ("{source_name}") but the link is on {host}: possible impersonation'
         )
-    elif outlet and _matches(host, SOCIAL_DOMAINS):
+    elif outlet and host and _matches(host, SOCIAL_DOMAINS):
         flags.append(f'Names "{source_name}" but links to social media; treated as unverified')
     elif outlet:
         flags.append(

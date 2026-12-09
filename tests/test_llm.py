@@ -52,7 +52,8 @@ def test_lead_model_is_tried_first_and_falls_back_when_overloaded():
     data, usage = run(r, GEMINI, lead="gj")
     assert data == {"ok": True}
     assert [m for m, _ in calls] == ["gj", "gm"]
-    assert usage.model == "gm" and usage.fallback
+    assert usage.model == "gm"
+    assert usage.fallback
     assert usage.skipped == ["gj overloaded (HTTP 503)"]
 
 
@@ -60,20 +61,25 @@ def test_a_timeout_tries_the_other_provider_before_more_models_of_the_same_one()
     r, calls = router({"gm": [httpx.ReadTimeout("slow")], "gq": [httpx.Response(200, json=OK_GROQ)]})
     _, usage = run(r, GEMINI)
     assert [m for m, _ in calls] == ["gm", "gq"]
-    assert usage.provider == GROQ and usage.skipped == ["gm timed out"]
+    assert usage.provider == GROQ
+    assert usage.skipped == ["gm timed out"]
 
 
 def test_a_lead_model_timeout_still_falls_back_within_its_provider():
     r, calls = router({"gj": [httpx.ReadTimeout("slow")], "gm": [httpx.Response(200, json=OK_GEMINI)]})
     _, usage = run(r, GEMINI, lead="gj")
-    assert [m for m, _ in calls] == ["gj", "gm"] and usage.provider == GEMINI
+    assert [m for m, _ in calls] == ["gj", "gm"]
+    assert usage.provider == GEMINI
 
 
 def test_gateway_takes_the_gemini_roles_when_there_is_no_gemini_key():
     r, calls = router({"vg": [httpx.Response(200, json=OK_GROQ)]}, GATEWAY_ONLY_GEMINI)
     _, usage = run(r, GEMINI)
-    assert usage.provider == GATEWAY and usage.model == "vg" and not usage.fallback
-    assert calls[0][1]["reasoning_effort"] == "low" and "temperature" not in calls[0][1]
+    assert usage.provider == GATEWAY
+    assert usage.model == "vg"
+    assert not usage.fallback
+    assert calls[0][1]["reasoning_effort"] == "low"
+    assert "temperature" not in calls[0][1]
     assert r.describe() == {
         "groq": "gq > openai/gpt-oss-20b",
         "vercel": "vg > deepseek/deepseek-v3.1",
@@ -86,7 +92,8 @@ def test_gateway_judge_model_is_tried_first_then_the_gateway_chain():
         {"vj": [httpx.Response(503, json={})], "vg": [httpx.Response(200, json=OK_GROQ)]}, GATEWAY_ONLY_GEMINI
     )
     _, usage = run(r, GEMINI, lead=r.judge_model)
-    assert [m for m, _ in calls] == ["vj", "vg"] and usage.provider == GATEWAY
+    assert [m for m, _ in calls] == ["vj", "vg"]
+    assert usage.provider == GATEWAY
 
 
 def test_rate_limited_groq_roles_fall_over_to_the_gateway():
@@ -96,7 +103,8 @@ def test_rate_limited_groq_roles_fall_over_to_the_gateway():
         GATEWAY_ONLY_GEMINI,
     )
     _, usage = run(r, GROQ)
-    assert [m for m, _ in calls] == ["gq", "openai/gpt-oss-20b", "vg"] and usage.provider == GATEWAY
+    assert [m for m, _ in calls] == ["gq", "openai/gpt-oss-20b", "vg"]
+    assert usage.provider == GATEWAY
 
 
 def test_failure_message_names_the_problem_without_the_provider_body():
@@ -113,7 +121,8 @@ def test_short_rate_limit_is_waited_out_on_the_same_model():
     r, calls = router({"gq": [limited, httpx.Response(200, json=OK_GROQ)]})
     _, usage = run(r, GROQ)
     assert [m for m, _ in calls] == ["gq", "gq"]
-    assert usage.provider == GROQ and not usage.fallback
+    assert usage.provider == GROQ
+    assert not usage.fallback
 
 
 def test_long_rate_limit_fails_over_instead_of_waiting():
@@ -121,7 +130,8 @@ def test_long_rate_limit_fails_over_instead_of_waiting():
     r, calls = router({"gq": [limited], "gm": [httpx.Response(200, json=OK_GEMINI)]})
     _, usage = run(r, GROQ)
     assert [m for m, _ in calls].count("gq") == 1
-    assert usage.provider == GEMINI and usage.fallback
+    assert usage.provider == GEMINI
+    assert usage.fallback
 
 
 def test_gemini_requests_leave_temperature_at_the_model_default():
@@ -136,7 +146,8 @@ def test_gemini_daily_limit_puts_the_model_to_rest_for_later_calls():
     _, first = run(r, GEMINI)
     _, second = run(r, GEMINI)
     assert [m for m, _ in calls] == ["gm", "gemini-3.8-flash", "gemini-3.8-flash"]
-    assert first.model == second.model == "gemini-3.8-flash" and second.fallback
+    assert first.model == second.model == "gemini-3.8-flash"
+    assert second.fallback
     assert second.skipped == ["gm resting after a recent limit"]
 
 
@@ -154,7 +165,8 @@ def test_short_gemini_retry_delay_in_the_body_is_waited_out():
     limited = httpx.Response(429, json={"error": {"details": [{"retryDelay": "0s"}]}})
     r, calls = router({"gm": [limited, httpx.Response(200, json=OK_GEMINI)]})
     _, usage = run(r, GEMINI)
-    assert [m for m, _ in calls] == ["gm", "gm"] and not usage.fallback
+    assert [m for m, _ in calls] == ["gm", "gm"]
+    assert not usage.fallback
 
 
 def test_resting_models_of_the_other_provider_are_not_reported():
@@ -169,4 +181,6 @@ def test_resting_models_of_the_other_provider_are_not_reported():
     )
     run(r, GEMINI)  # puts every Gemini model to rest, answered by Groq
     _, usage = run(r, GROQ)
-    assert usage.model == "gq" and usage.skipped == [] and not usage.fallback
+    assert usage.model == "gq"
+    assert usage.skipped == []
+    assert not usage.fallback

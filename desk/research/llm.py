@@ -13,6 +13,7 @@ import re
 import time
 from dataclasses import asdict, dataclass, field
 from http import HTTPStatus
+from typing import Any
 
 import httpx
 
@@ -43,8 +44,6 @@ log = logging.getLogger(__name__)
 class LLMError(RuntimeError):
     """Raised when every model for a role has failed."""
 
-    pass
-
 
 @dataclass
 class Usage:
@@ -59,12 +58,12 @@ class Usage:
     fallback: bool = False
     skipped: list[str] = field(default_factory=list)  # models tried first and why they failed
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         """Return the usage record as plain JSON-ready data."""
         return asdict(self)
 
 
-def parse_json(text: str) -> dict:
+def parse_json(text: str) -> dict[str, Any]:
     """Parse the first JSON object in a model reply, tolerating code fences and chatter."""
     try:
         value = json.loads(text)
@@ -90,7 +89,7 @@ LASTING_FAILURES = (HTTPStatus.PAYMENT_REQUIRED, HTTPStatus.FORBIDDEN, HTTPStatu
 
 
 def _short(exc: Exception) -> str:
-    """A few words for the run report on why a model was skipped."""
+    """Say in a few words, for the run report, why a model was skipped."""
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
         return f"{FAILURE_LABELS.get(code, 'failed')} (HTTP {code})"
@@ -125,6 +124,26 @@ def cooldown_for(exc: Exception) -> float:
     return BUSY_COOLDOWN_SECONDS if isinstance(exc, (httpx.TimeoutException, httpx.TransportError)) else 0.0
 
 
+@dataclass(frozen=True)
+class _Request:
+    """One model call: which model, what it is asked and how long it may take."""
+
+    model: str
+    system: str
+    user: str
+    timeout: float
+
+
+# Failures that mean "try the next model", not "stop".
+RECOVERABLE_ERRORS = (
+    httpx.TimeoutException,
+    httpx.TransportError,
+    httpx.HTTPStatusError,
+    LLMError,
+    json.JSONDecodeError,
+)
+
+
 class LLMRouter:
     """Routes each role to a provider and fails over across models and providers."""
 
@@ -149,7 +168,7 @@ class LLMRouter:
         return [primary] + [m for m in extra if m != primary]
 
     def _stand_in(self, prefer: str) -> str:
-        """The gateway takes the Gemini roles when there is no direct Gemini key."""
+        """Hand the Gemini roles to the gateway when there is no direct Gemini key."""
         if prefer == GEMINI and GEMINI not in self.providers and GATEWAY in self.providers:
             return GATEWAY
         return prefer
@@ -172,14 +191,9 @@ class LLMRouter:
 
     async def json(
         self, role: str, prefer: str, system: str, user: str, lead_model: str | None = None
-    ) -> tuple[dict, Usage]:
+    ) -> tuple[dict[str, Any], Usage]:
         """Try `lead_model` (time-capped), then the preferred provider's models, then the other provider's."""
-        prefer = self._stand_in(prefer)
-        order = [prefer] if prefer in self.providers else []
-        order += [p for p in self.providers if p not in order]
-        attempts = [(p, m) for p in order for m in self.models(p)]
-        if lead_model and order and order[0] == prefer:
-            attempts = [(prefer, lead_model)] + [a for a in attempts if a != (prefer, lead_model)]
+        attempts = self._attempts(self._stand_in(prefer), lead_model)
         intended = attempts[0] if attempts else None
         now = time.monotonic()
         # If every model is resting, try them all rather than fail outright.
@@ -195,47 +209,49 @@ class LLMRouter:
             started = time.perf_counter()
             timeout = LEAD_MODEL_TIMEOUT_SECONDS if model == lead_model else LLM_TIMEOUT_SECONDS
             try:
-                text, tokens_in, tokens_out = await self._call(provider, model, system, user, timeout)
+                text, tokens_in, tokens_out = await self._call(provider, _Request(model, system, user, timeout))
                 self._resting.pop(model, None)
-                usage = Usage(
-                    role,
-                    provider,
-                    model,
-                    tokens_in,
-                    tokens_out,
-                    round(time.perf_counter() - started, 2),
-                    fallback=(provider, model) != intended,
-                    skipped=skipped,
-                )
-                return parse_json(text), usage
-            except (
-                httpx.TimeoutException,
-                httpx.TransportError,
-                httpx.HTTPStatusError,
-                LLMError,
-                json.JSONDecodeError,
-            ) as exc:
-                # Provider error bodies carry account details, so they go to the server log only.
-                detail = (
-                    f"HTTP {exc.response.status_code} {exc.response.text[:160]}"
-                    if isinstance(exc, httpx.HTTPStatusError)
-                    else str(exc) or type(exc).__name__
-                )
-                log.warning("%s: %s failed: %s", role, model, detail)
-                errors.append(f"{model} {_short(exc)}")
+                data = parse_json(text)
+            except RECOVERABLE_ERRORS as exc:
+                errors.append(f"{model} {self._note_failure(role, model, exc)}")
                 skipped.append(errors[-1])
-                if rest := cooldown_for(exc):
-                    self._resting[model] = time.monotonic() + rest
                 if isinstance(exc, httpx.TimeoutException) and model != lead_model:
                     # A timeout usually means the whole provider is congested, so try the other one next.
                     pending.sort(key=lambda attempt: attempt[0] == provider)
+                continue
+            seconds = round(time.perf_counter() - started, 2)
+            fallback = (provider, model) != intended
+            usage = Usage(role, provider, model, tokens_in, tokens_out, seconds, fallback=fallback, skipped=skipped)
+            return data, usage
         raise LLMError(f"All models failed for {role}: " + ", ".join(errors))
 
-    async def _call(self, provider: str, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
-        """One model call. A rate limit with a short retry-after is waited out once rather than failing over."""
+    def _attempts(self, prefer: str, lead_model: str | None) -> list[tuple[str, str]]:
+        """Order every (provider, model) pair: the lead model, the preferred provider's models, then the rest."""
+        order = [prefer] if prefer in self.providers else []
+        order += [p for p in self.providers if p not in order]
+        attempts = [(p, m) for p in order for m in self.models(p)]
+        if lead_model and order and order[0] == prefer:
+            attempts = [(prefer, lead_model)] + [a for a in attempts if a != (prefer, lead_model)]
+        return attempts
+
+    def _note_failure(self, role: str, model: str, exc: Exception) -> str:
+        """Log a failed call, rest the model if the failure will last, and return a short reason."""
+        # Provider error bodies carry account details, so they go to the server log only.
+        detail = (
+            f"HTTP {exc.response.status_code} {exc.response.text[:160]}"
+            if isinstance(exc, httpx.HTTPStatusError)
+            else str(exc) or type(exc).__name__
+        )
+        log.warning("%s: %s failed: %s", role, model, detail)
+        if rest := cooldown_for(exc):
+            self._resting[model] = time.monotonic() + rest
+        return _short(exc)
+
+    async def _call(self, provider: str, request: _Request) -> tuple[str, int, int]:
+        """Make one model call. A rate limit with a short retry-after is waited out once rather than failing over."""
         call = {GROQ: self._groq, GEMINI: self._gemini, GATEWAY: self._gateway}[provider]
         try:
-            return await call(model, system, user, timeout)
+            return await call(request)
         except httpx.HTTPStatusError as exc:
             wait = retry_after(exc.response)
             if (
@@ -245,35 +261,33 @@ class LLMRouter:
             ):
                 raise
         await asyncio.sleep(wait)
-        return await call(model, system, user, timeout)
+        return await call(request)
 
-    async def _groq(self, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
-        extra = {"reasoning_effort": "low", "include_reasoning": False} if model.startswith(GPT_OSS_PREFIX) else {}
-        return await self._chat(
-            GROQ_CHAT_URL, self._s.groq_api_key, model, system, user, timeout, {"temperature": LLM_TEMPERATURE, **extra}
-        )
+    async def _groq(self, request: _Request) -> tuple[str, int, int]:
+        is_gpt_oss = request.model.startswith(GPT_OSS_PREFIX)
+        extra = {"reasoning_effort": "low", "include_reasoning": False} if is_gpt_oss else {}
+        return await self._chat(GROQ_CHAT_URL, self._s.groq_api_key, request, {"temperature": LLM_TEMPERATURE, **extra})
 
-    async def _gateway(self, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
+    async def _gateway(self, request: _Request) -> tuple[str, int, int]:
         # Low reasoning effort keeps Gemini 2.5 Flash from running out of tokens mid-JSON.
         # No temperature: reasoning models such as GPT-5 only accept the default.
-        return await self._chat(
-            AI_GATEWAY_CHAT_URL, self._s.gateway_api_key, model, system, user, timeout, {"reasoning_effort": "low"}
-        )
+        return await self._chat(AI_GATEWAY_CHAT_URL, self._s.gateway_api_key, request, {"reasoning_effort": "low"})
 
-    async def _chat(
-        self, url: str, key: str, model: str, system: str, user: str, timeout: float, extra: dict
-    ) -> tuple[str, int, int]:
-        """One OpenAI-compatible chat completion in JSON mode."""
+    async def _chat(self, url: str, key: str, request: _Request, extra: dict[str, Any]) -> tuple[str, int, int]:
+        """Make one OpenAI-compatible chat completion in JSON mode."""
         resp = await self._client.post(
             url,
             headers={"Authorization": f"Bearer {key}"},
             json={
-                "model": model,
+                "model": request.model,
                 "response_format": {"type": "json_object"},
-                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
+                "messages": [
+                    {"role": "system", "content": request.system},
+                    {"role": "user", "content": request.user},
+                ],
                 **extra,
             },
-            timeout=timeout,
+            timeout=request.timeout,
         )
         resp.raise_for_status()
         body = resp.json()
@@ -284,20 +298,20 @@ class LLMRouter:
             usage.get("completion_tokens", 0),
         )
 
-    async def _gemini(self, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
+    async def _gemini(self, request: _Request) -> tuple[str, int, int]:
         resp = await self._client.post(
-            GEMINI_GENERATE_URL.format(model=model),
+            GEMINI_GENERATE_URL.format(model=request.model),
             headers={"x-goog-api-key": self._s.gemini_api_key},
             json={
-                "systemInstruction": {"parts": [{"text": system}]},
-                "contents": [{"role": "user", "parts": [{"text": user}]}],
+                "systemInstruction": {"parts": [{"text": request.system}]},
+                "contents": [{"role": "user", "parts": [{"text": request.user}]}],
                 # No temperature: Gemini 3+ is tuned for the default and newer models reject it.
                 "generationConfig": {
                     "responseMimeType": "application/json",
                     "thinkingConfig": {"thinkingLevel": "low"},
                 },
             },
-            timeout=timeout,
+            timeout=request.timeout,
         )
         resp.raise_for_status()
         body = resp.json()

@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 from urllib.parse import urlparse
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -26,6 +27,7 @@ from desk.config import (
     RATE_LIMIT_WINDOW_SECONDS,
     RATE_LIMITS,
     load_settings,
+    load_state_path,
 )
 from desk.market.prices import SOURCE_NAME, MarketDataError, YahooMarket
 from desk.market.stats import base_rate
@@ -92,13 +94,13 @@ def _desk(request: Request) -> Desk:
 DeskDep = Annotated[Desk, Depends(_desk)]
 
 
-def _limited(action: str):
-    """Dependency that counts one request against the caller's limit for `action`."""
+def _limited(action: str) -> Callable[[Request], Awaitable[None]]:
+    """Build a dependency that counts one request against the caller's limit for `action`."""
 
     async def check(request: Request) -> None:
         request.app.state.limiter.check(action, client_address(request))
 
-    return Depends(check)
+    return check
 
 
 def _known(ticker: str) -> str:
@@ -117,8 +119,8 @@ async def health() -> dict[str, bool]:
 
 
 @api.get("/about")
-async def about(desk: DeskDep) -> dict:
-    """Data source, models, risk limits, explanation languages and the disclosure."""
+async def about(desk: DeskDep) -> dict[str, Any]:
+    """Describe the data source, models, risk limits, explanation languages and disclosure."""
     return {
         "data_source": SOURCE_NAME,
         "benchmark": BENCHMARK_TICKER,
@@ -135,43 +137,43 @@ async def about(desk: DeskDep) -> dict:
 
 
 @api.get("/watchlist")
-async def watchlist(desk: DeskDep) -> list[dict]:
+async def watchlist(desk: DeskDep) -> list[dict[str, Any]]:
     """Price, base rate and latest forecast for every watchlist stock."""
     return await desk.watchlist()
 
 
 @api.get("/feed")
-async def feed(desk: DeskDep) -> list[dict]:
+async def feed(desk: DeskDep) -> list[dict[str, Any]]:
     """Every live feed item with its current screening verdict."""
     return await desk.screened_feed()
 
 
-@api.post("/feed", status_code=201, dependencies=[_limited("feed")])
-async def add_feed(item: FeedItemIn, desk: DeskDep) -> dict:
+@api.post("/feed", status_code=201, dependencies=[Depends(_limited("feed"))])
+async def add_feed(item: FeedItemIn, desk: DeskDep) -> dict[str, Any]:
     """Add a news item, rumour or document to the live feed; it is screened straight away."""
     doc = await desk.add_feed_item(item.title, item.body, item.source_name, item.url, item.ticker)
     return doc.to_dict()
 
 
-@api.post("/analyze/{ticker}", dependencies=[_limited("analyze")])
-async def analyze(ticker: str, request: Request, desk: DeskDep) -> dict:
+@api.post("/analyze/{ticker}", dependencies=[Depends(_limited("analyze"))])
+async def analyze(ticker: str, request: Request, desk: DeskDep) -> dict[str, Any]:
     """Run the full debate for one stock. At most a few run at once to protect the model budget."""
     async with request.app.state.analyses:
         return await desk.analyze(_known(ticker))
 
 
 @api.get("/report/{ticker}")
-async def report(ticker: str, desk: DeskDep) -> dict:
-    """The latest stored analysis for one stock."""
+async def report(ticker: str, desk: DeskDep) -> dict[str, Any]:
+    """Return the latest stored analysis for one stock."""
     found = desk.results.get(_known(ticker))
     if found is None:
         raise HTTPException(404, "No analysis yet for this stock")
     return found
 
 
-@api.get("/explain/{ticker}", dependencies=[_limited("explain")])
-async def explain(ticker: str, desk: DeskDep, lang: str = "en") -> dict:
-    """The plain-language explanation of the latest analysis in one language."""
+@api.get("/explain/{ticker}", dependencies=[Depends(_limited("explain"))])
+async def explain(ticker: str, desk: DeskDep, lang: str = "en") -> dict[str, Any]:
+    """Explain the latest analysis in plain words, in one language."""
     if lang not in LANGUAGES:
         raise HTTPException(400, f"lang must be one of {sorted(LANGUAGES)}")
     if _known(ticker) not in desk.results:
@@ -180,7 +182,7 @@ async def explain(ticker: str, desk: DeskDep, lang: str = "en") -> dict:
 
 
 @api.get("/portfolio")
-async def portfolio(desk: DeskDep) -> dict:
+async def portfolio(desk: DeskDep) -> dict[str, Any]:
     """Paper portfolio sized from the latest forecasts, or base rates where there is none."""
     closes = await asyncio.to_thread(desk.market.closes)
     probs = {s.ticker: base_rate(closes[s.ticker], closes[BENCHMARK_TICKER]).shrunk for s in WATCHLIST}
@@ -189,16 +191,16 @@ async def portfolio(desk: DeskDep) -> dict:
 
 
 @api.get("/forecasts")
-async def forecasts(desk: DeskDep) -> list[dict]:
-    """Every forecast made since the server started, with the date it resolves."""
+async def forecasts(desk: DeskDep) -> list[dict[str, Any]]:
+    """Every forecast the desk has made, with the date it resolves."""
     return desk.ledger
 
 
-async def _security_headers(request: Request, call_next):
+async def _security_headers(request: Request, call_next: Callable[[Request], Awaitable[Response]]) -> Response:
     """Reject oversized bodies before they are read, and add the security headers to every response."""
     declared = request.headers.get("content-length", "")
     if declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
-        response = JSONResponse(status_code=413, content={"detail": "Request body is too large"})
+        response: Response = JSONResponse(status_code=413, content={"detail": "Request body is too large"})
     else:
         response = await call_next(request)
     response.headers.update(SECURITY_HEADERS)
@@ -210,7 +212,7 @@ async def _desk_error(_: Request, exc: Exception) -> JSONResponse:
     return JSONResponse(status_code=status, content={"detail": f"{prefix}{exc}"})
 
 
-def _page(name: str):
+def _page(name: str) -> Callable[[], Awaitable[FileResponse]]:
     async def serve() -> FileResponse:
         return FileResponse(WEB_DIR / name)
 
@@ -220,7 +222,7 @@ def _page(name: str):
 def create_app(desk: Desk | None = None, limits: dict[str, int] | None = None) -> FastAPI:
     """Build the FastAPI app. Tests pass a desk with fakes and tighter rate limits."""
     app = FastAPI(title="Signal Desk", description="Multi-agent AI research desk for Indian stocks. Education only.")
-    app.state.desk = desk or Desk(YahooMarket(), LLMRouter(load_settings()))
+    app.state.desk = desk or Desk(YahooMarket(), LLMRouter(load_settings()), state_path=load_state_path())
     app.state.limiter = RateLimiter(limits or RATE_LIMITS, RATE_LIMIT_WINDOW_SECONDS)
     app.state.analyses = asyncio.Semaphore(MAX_CONCURRENT_ANALYSES)
     app.middleware("http")(_security_headers)

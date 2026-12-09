@@ -39,7 +39,9 @@ def test_closes_are_fetched_once_then_served_from_cache(monkeypatch):
     monkeypatch.setattr(prices, "yf", fake)
     market = YahooMarket(cache_seconds=60)
     first = market.closes()
-    assert list(first.columns) == TICKERS and market.closes() is first and fake.calls == 1
+    assert list(first.columns) == TICKERS
+    assert market.closes() is first
+    assert fake.calls == 1
 
 
 def test_missing_or_empty_price_data_fails_loudly(monkeypatch):
@@ -56,7 +58,8 @@ def test_profile_results_and_news_are_cached_and_news_is_capped(monkeypatch):
     monkeypatch.setattr(prices, "yf", fake)
     market = YahooMarket(cache_seconds=60)
     ticker = WATCHLIST[0].ticker
-    assert market.profile(ticker) == {"sector": "IT"} and market.profile(ticker) == {"sector": "IT"}
+    assert market.profile(ticker) == {"sector": "IT"}
+    assert market.profile(ticker) == {"sector": "IT"}
     assert market.quarterly_income(ticker).empty
     assert len(market.news(ticker)) == MAX_NEWS_PER_TICKER
     assert fake.calls == 3

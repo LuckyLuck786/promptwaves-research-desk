@@ -7,6 +7,7 @@ from typing import Any
 
 import pandas as pd
 
+from desk.clock import market_today
 from desk.config import BENCHMARK_NAME
 from desk.evidence.models import Document, Trust
 from desk.evidence.sources import classify
@@ -64,7 +65,7 @@ def price_document(stock: Stock, st: PriceStats) -> Document:
 
 def profile_document(stock: Stock, info: dict[str, Any], today: date | None = None) -> Document | None:
     """Company size and valuation ratios, or None if the source has none."""
-    as_of = (today or date.today()).isoformat()
+    as_of = (today or market_today()).isoformat()
     parts: list[str] = []
     if info.get("industry"):
         parts.append(f"{stock.name} operates in {info.get('sector', stock.sector)}, industry {info['industry']}.")
@@ -104,7 +105,7 @@ def profile_document(stock: Stock, info: dict[str, Any], today: date | None = No
 
 
 def results_document(stock: Stock, income: pd.DataFrame, today: date | None = None) -> Document | None:
-    """The last two quarters' results, one figure per sentence, flagged if stale."""
+    """Describe the last two quarters' results, one figure per sentence, flagged if stale."""
     if income is None or income.empty:
         return None
     rows = [
@@ -113,15 +114,15 @@ def results_document(stock: Stock, income: pd.DataFrame, today: date | None = No
     quarters = list(income.columns)[:2]
     # One figure per sentence so each can be quoted on its own.
     sentences = [
-        f"{RESULT_ROWS[r]} for the quarter ended {pd.Timestamp(q).strftime('%Y-%m-%d')} was {_crore(income.at[r, q])}."
+        f"{RESULT_ROWS[r]} for the quarter ended {pd.Timestamp(q).strftime('%Y-%m-%d')} was {_crore(income.loc[r, q])}."
         for q in quarters
         for r in rows
-        if pd.notna(income.at[r, q])
+        if pd.notna(income.loc[r, q])
     ]
     if not sentences:
         return None
     latest = pd.Timestamp(quarters[0]).date()
-    age_days = ((today or date.today()) - latest).days
+    age_days = ((today or market_today()) - latest).days
     flags = []
     title = f"{stock.symbol} quarterly results (latest {latest.isoformat()})"
     if age_days > STALE_RESULTS_DAYS:

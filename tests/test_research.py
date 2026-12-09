@@ -1,12 +1,14 @@
 import asyncio
+from datetime import date
 
 import pandas as pd
 import pytest
 
 from desk.config import MAX_DRAWDOWN_LIMIT, MAX_POSITION_WEIGHT, MAX_SECTOR_WEIGHT, MIN_CASH_WEIGHT, PROBABILITY_CEILING
+from desk.evidence.builders import profile_document, results_document
 from desk.evidence.models import Document, Trust
 from desk.market.stats import COIN_FLIP_BRIER, backtest, base_rate
-from desk.market.universe import WATCHLIST
+from desk.market.universe import WATCHLIST, get_stock
 from desk.portfolio.risk import build_portfolio, max_drawdown
 from desk.research.citations import Claim, verify
 from desk.research.forecast import Factor, combine
@@ -46,12 +48,14 @@ def test_comma_and_currency_formatting_do_not_break_matching():
 
 def test_invented_quote_is_discarded():
     c = claim("Profit fell sharply.", "net profit fell 42% in the quarter")
-    assert not c.verified and "not found" in c.reason
+    assert not c.verified
+    assert "not found" in c.reason
 
 
 def test_number_not_in_quote_is_discarded():
     c = claim("It returned 9.5% in 20 days.", "20-day return +3.10% versus NIFTY 50 +1.20%")
-    assert not c.verified and "9.5" in c.reason
+    assert not c.verified
+    assert "9.5" in c.reason
 
 
 def test_unknown_document_is_discarded():
@@ -85,7 +89,8 @@ def test_base_rate_counts_non_overlapping_windows():
     index = pd.Series(range(100, 201), index=idx, dtype=float)
     stock = index * pd.Series([1.0 + 0.001 * i for i in range(101)], index=idx)
     br = base_rate(stock, index, horizon=20)
-    assert br.windows == 5 and br.wins == 5
+    assert br.windows == 5
+    assert br.wins == 5
     assert 0.5 < br.shrunk < br.raw
 
 
@@ -94,17 +99,20 @@ def test_backtest_forecasts_each_window_only_from_earlier_ones():
     result = backtest([True] * 8 + [False], min_history=8)
     assert result.forecasts == 1
     assert result.brier == pytest.approx((18 / 28) ** 2)
-    assert result.brier > COIN_FLIP_BRIER and not result.beats_coin_flip
+    assert result.brier > COIN_FLIP_BRIER
+    assert not result.beats_coin_flip
 
 
 def test_backtest_beats_a_coin_flip_on_a_steady_winner():
     result = backtest([True] * 30, min_history=8)
-    assert result.forecasts == 22 and result.beats_coin_flip
+    assert result.forecasts == 22
+    assert result.beats_coin_flip
 
 
 def test_backtest_without_enough_history_scores_nothing():
     result = backtest([True] * 5)
-    assert result.forecasts == 0 and not result.beats_coin_flip
+    assert result.forecasts == 0
+    assert not result.beats_coin_flip
 
 
 # ---- portfolio --------------------------------------------------------------------
@@ -120,7 +128,8 @@ def test_portfolio_respects_every_limit(market):
 
 def test_no_edge_means_all_cash(market):
     p = build_portfolio({s.ticker: 0.5 for s in WATCHLIST}, set(), market.closes())
-    assert p["holdings"] == [] and p["cash_inr"] == p["capital_inr"]
+    assert p["holdings"] == []
+    assert p["cash_inr"] == p["capital_inr"]
 
 
 def test_drawdown_is_scaled_inside_the_limit(market):
@@ -137,34 +146,29 @@ def test_max_drawdown():
 
 
 def test_typographic_hyphens_are_normalised():
-    assert claim("Its 20‑day return was +3.10%.", "20‑day return +3.10% versus NIFTY 50 +1.20%").verified
+    nb = "\u2011"  # non-breaking hyphen, as models often write it
+    assert claim(f"Its 20{nb}day return was +3.10%.", f"20{nb}day return +3.10% versus NIFTY 50 +1.20%").verified
 
 
 def test_old_quarterly_results_are_labelled_stale_and_profile_is_dated():
-    from datetime import date
-
-    import pandas as pd
-
-    from desk.evidence.builders import profile_document, results_document
-    from desk.market.universe import get_stock
-
     stock = get_stock("HDFCBANK.NS")
     income = pd.DataFrame({pd.Timestamp("2025-06-30"): [1.0e11]}, index=["Net Income"])
     old = results_document(stock, income, today=date(2026, 12, 9))
-    assert "about 17 months old" in old.text and old.flags
+    assert "about 17 months old" in old.text
+    assert old.flags
     fresh = results_document(stock, income, today=date(2025, 8, 15))
-    assert "months old" not in fresh.text and not fresh.flags
+    assert "months old" not in fresh.text
+    assert not fresh.flags
     profile = profile_document(stock, {"trailingPE": 18.9}, today=date(2026, 12, 9))
-    assert profile.published_at == "2026-12-09" and "fetched on 2026-12-09" in profile.text
+    assert profile.published_at == "2026-12-09"
+    assert "fetched on 2026-12-09" in profile.text
 
 
 def test_near_verbatim_quote_keeps_the_real_passage_for_highlighting():
     c = claim("It returned 3.10% in 20 days.", "Test Co last close Rs 1,234.50 on 2026-12-09. 20-day return +3.10% vs")
-    assert (
-        c.verified
-        and c.match.startswith("test co last close")
-        and c.match in "test co last close rs 1234.50 on 2026-12-09. 20-day return +3.10% versus nifty 50 +1.20"
-    )
+    assert c.verified
+    assert c.match.startswith("test co last close")
+    assert c.match in "test co last close rs 1234.50 on 2026-12-09. 20-day return +3.10% versus nifty 50 +1.20"
 
 
 def test_stitched_quote_passes_only_when_every_piece_is_verbatim():
@@ -199,7 +203,8 @@ class EchoingLLM(FakeLLM):
 
 def test_rebuttal_that_repeats_the_opposing_claim_is_discarded(market):
     report = asyncio.run(Desk(market, EchoingLLM()).analyze("HDFCBANK.NS"))
-    assert report["rebuttals"] and not any(r["verified"] for r in report["rebuttals"])
+    assert report["rebuttals"]
+    assert not any(r["verified"] for r in report["rebuttals"])
     assert all("repeats an opposing claim" in r["reason"] for r in report["rebuttals"])
 
 
@@ -243,5 +248,6 @@ def test_a_cited_live_feed_item_always_counts_in_the_forecast(market):
     feed_claims = [c for c in report["claims"] if c["doc_id"] == "FD-1" and c["verified"]]
     assert feed_claims
     factor = next(f for f in report["forecast"]["factors"] if f["claim_id"] == feed_claims[0]["id"])
-    assert factor["direction"] == -1 and factor["weight"] == 3
+    assert factor["direction"] == -1
+    assert factor["weight"] == 3
     assert any("Judge skipped live feed item FD-1" in w for w in report["warnings"])

@@ -4,7 +4,7 @@ An autonomous AI research desk for Indian stocks that is **right, sourced and ha
 
 Three AI analysts (bull, bear, skeptic) research an NSE stock from live market data and news, then debate it. A judge agent weighs the debate. The desk turns the judge's weighed evidence into a testable probability of beating the NIFTY 50 over 4 weeks. Every claim cites a document and an exact passage, and claims that don't check out are thrown away. Rumours, coordinated hype and prompt injections are screened out before any model sees them. A paper portfolio sizes positions inside hard risk limits, and everything is explained in plain English, Hindi, Bengali, Marathi, Tamil or Telugu, with a Listen button that reads it aloud, for a first-time investor. Each report also shows how well its starting point has predicted in the past and what the run cost in rupees.
 
-**Live demo:** https://signal-desk-381741146904.asia-south1.run.app (Google Cloud Run, Mumbai). State is held in memory, so the feed and forecasts reset when the service restarts. The live demo uses Groq plus the Vercel AI Gateway free tier in place of a direct Gemini key: Gemini 2.5 Flash takes the Gemini roles and GPT-5 leads the judge (see [Models and tools used](#models-and-tools-used)).
+**Live demo:** https://signal-desk-381741146904.asia-south1.run.app (Google Cloud Run, Mumbai). The live feed, reports and forecast ledger are saved to a private Cloud Storage bucket, so a restart or a redeploy keeps them. The live demo uses Groq plus the Vercel AI Gateway free tier in place of a direct Gemini key: Gemini 2.5 Flash takes the Gemini roles and GPT-5 leads the judge (see [Models and tools used](#models-and-tools-used)).
 
 > Education only, not investment advice. Paper trades only. No real money, no broker connection.
 
@@ -46,7 +46,7 @@ The models argue and weigh; the code decides what counts as evidence, which clai
 | # | Requirement | Where it lives |
 |---|---|---|
 | 1 | Researches filings, prices, news, sentiment | `desk/market/` pulls NSE daily closes, company ratios, quarterly results and news; `desk/evidence/builders.py` turns them into citable documents with stable ids (`PX-`, `PF-`, `QR-`, `NW-`, `FD-`). `desk/evidence/sentiment.py` adds a headline-tone document (`SN-`) counted with a fixed finance word list over the news that passed screening, so agents can cite sentiment without rumours or hype skewing it. |
-| 2 | 3+ agents debate, a judge forms the thesis | `desk/research/agents.py` and `pipeline.py`: bull, bear and skeptic argue in parallel, then bull and bear rebut each other's verified claims. The judge picks and weights verified claims only. Roles are split across two model families (Groq and Gemini) so the debate isn't one model agreeing with itself. |
+| 2 | 3+ agents debate, a judge forms the thesis | `desk/research/agents.py` (prompts) and `debate.py`: bull, bear and skeptic argue in parallel, then bull and bear rebut each other's verified claims. The judge picks and weights verified claims only. Roles are split across two model families (Groq and Gemini) so the debate isn't one model agreeing with itself. |
 | 3 | Commits to a forecast with a probability | `desk/research/forecast.py`. The model never writes the number. The desk starts from the stock's historical base rate (share of past non-overlapping 20-day windows in which it beat the NIFTY 50, shrunk toward 50%) and applies capped, trust-weighted log-odds shifts from the judge's factors. Each forecast records the date it resolves, so it can be scored. `desk/market/stats.py` backtests the starting point walk-forward on 3 years of windows and each report shows its Brier score next to a coin flip's 0.25 (method and results in [docs/evaluation.md](docs/evaluation.md#4-forecast-backtest)). |
 | 4 | Cites everything | `desk/research/citations.py`. A claim survives only if its quote is found in the cited document and every number in the claim appears in that quote. Discarded claims are shown with the reason. |
 | 5 | Rejects manipulation | `desk/safety/`. Trust comes from the link's domain, never the claimed name. Prompt injections are quarantined, including ones hidden in HTML comments, zero-width characters, look-alike Cyrillic or full-width letters, leetspeak, spelled-out letters, fake `[SYSTEM]` tags, notes addressed to AI readers, text that imitates the desk's own JSON output, and Hindi. Unverified hype, near-duplicate posts from different accounts, and regulators or news outlets impersonated on look-alike sites are rejected. Allegations (fraud, insider trading, money laundering, raid, arrest, probe, default) are held until an official source or a second independent outlet confirms them, and so is a trusted outlet's price claim that exchange data contradicts. |
@@ -72,14 +72,15 @@ cp .env.example .env   # then add GROQ_API_KEY, plus GEMINI_API_KEY or AI_GATEWA
 uv run --env-file .env uvicorn desk.main:app --reload
 ```
 
-Open http://127.0.0.1:8000. Optional overrides: `GROQ_MODEL`, `GEMINI_MODEL` and `AI_GATEWAY_MODEL`. The defaults are in `desk/config.py`.
+Open http://127.0.0.1:8000. Optional overrides: `GROQ_MODEL`, `GEMINI_MODEL` and `AI_GATEWAY_MODEL`. The defaults are in `desk/config.py`. Set `STATE_PATH=state.json` to keep the feed, reports and forecasts across restarts; without it they live in memory only.
 
 ## Test
 
 ```bash
-uv run pytest --cov=desk              # 98 tests, 96% line coverage
+uv run pytest --cov=desk              # 103 tests, 96% line coverage
 uv run ruff check desk tests          # lint: bandit security rules, docstrings, 120-character lines, complexity
 uv run ruff format --check desk tests # formatting
+uv run mypy                            # type check
 node --test tests/web/*.test.js       # 13 tests for the browser modules (Node 20+, no packages to install)
 ```
 
@@ -113,12 +114,18 @@ printf '%s' "$GEMINI_API_KEY" | gcloud secrets create gemini-api-key --data-file
 for s in groq-api-key gemini-api-key; do
   gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor --project "$PROJECT_ID"
 done
+BUCKET="$PROJECT_ID-signal-desk-state"
+gcloud storage buckets create "gs://$BUCKET" --location asia-south1 --uniform-bucket-level-access --public-access-prevention --project "$PROJECT_ID"
+gcloud storage buckets add-iam-policy-binding "gs://$BUCKET" --member="serviceAccount:$SA" --role=roles/storage.objectUser
 gcloud run deploy signal-desk --source . --region asia-south1 --allow-unauthenticated \
   --min-instances 1 --max-instances 1 --memory 1Gi --timeout 300 --project "$PROJECT_ID" \
+  --execution-environment gen2 \
+  --add-volume name=state,type=cloud-storage,bucket="$BUCKET",mount-options="uid=1000;gid=1000" \
+  --add-volume-mount volume=state,mount-path=/data --set-env-vars STATE_PATH=/data/state.json \
   --set-secrets GROQ_API_KEY=groq-api-key:latest,GEMINI_API_KEY=gemini-api-key:latest
 ```
 
-To use the Vercel AI Gateway instead of a direct Gemini key, store `AI_GATEWAY_API_KEY` as a secret the same way and pass it in `--set-secrets` in place of `GEMINI_API_KEY`. `roles/run.builder` lets Cloud Build build the image; `secretAccessor` lets the service read the keys. State is held in memory, so `--max-instances 1` keeps the live feed and forecasts in one place and `--min-instances 1` stops Cloud Run from shutting the instance down (and forgetting them) when it is idle.
+To use the Vercel AI Gateway instead of a direct Gemini key, store `AI_GATEWAY_API_KEY` as a secret the same way and pass it in `--set-secrets` in place of `GEMINI_API_KEY`. `roles/run.builder` lets Cloud Build build the image; `secretAccessor` lets the service read the keys. The bucket, mounted at `/data`, holds one JSON file with the live feed, reports and forecast ledger; the desk rewrites it after every change and reads it on start-up, so restarts and redeploys keep them. `--max-instances 1` keeps one writer, and `--min-instances 1` keeps the instance warm for judges. `uid=1000` matches the container's non-root user.
 
 ## Data sources
 
@@ -160,7 +167,7 @@ This project was built with help from **Claude Code** (Anthropic) as an AI codin
 
 ## Limitations
 
-- State (feed, forecasts) lives in memory and resets when the server restarts.
+- State is one JSON file rewritten after each change. That suits a single instance; several instances would need a database. Without `STATE_PATH` it lives in memory and resets on restart.
 - Stress-test shocks are illustrative assumptions, listed in `desk/portfolio/risk.py`.
 - Source trust uses domain allowlists in `desk/evidence/sources.py`. A real outlet missing from the list is treated as unverified, which errs on the side of caution.
 - Headline sentiment is a word count: it does not read negation ("not weak") or sarcasm, so it is shown as a rough tone measure that agents can cite, never as a signal on its own.
