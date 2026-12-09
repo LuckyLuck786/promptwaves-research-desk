@@ -14,8 +14,11 @@ from desk.safety.injection import hidden_content, scan
 MATERIAL_EVENTS: dict[str, re.Pattern[str]] = {
     name: re.compile(pattern, re.IGNORECASE)
     for name, pattern in {
-        "fraud": r"\bfraud\w*|\bscam\w*|\bembezzl\w*|accounting irregularit\w*|\bforensic audit",
-        "raid": r"\braid\w*|\bsearch(es)? and seizure|\bsurvey operation",
+        "fraud": r"\bfraud\w*|\bscam\w*|\bembezzl\w*|accounting irregularit\w*|\bforensic audit|\balleg\w*|"
+                 r"\bwhistle-?blower\w*|\binsider trading\b|\bmoney[- ]laundering\b|\bsiphon\w*|\bmisappropriat\w*|"
+                 r"\bponzi\b|\bdiversion of funds\b|\b(accounting|governance) lapses?\b",
+        "raid": r"\braid\w*|\bsearch(es)? and seizure|\bsurvey operation|\barrest\w*|\bdetain\w*|"
+                r"\benforcement directorate\b|\b(?-i:ED|CBI|SFIO)\b",
         "probe": r"\bprob(?:e|es|ed|ing)\b|\binvestigat\w*|\bshow[- ]cause\b|\bscrutin\w*|\bunder (?:the )?scanner\b",
         "default": r"\bdefault\w*|\binsolven\w*|\bbankrupt\w*|\bnclt\b",
         "management exit": r"\bresign\w*|\bsteps? down\b|\bsacked\b|\bousted\b",
@@ -155,12 +158,14 @@ def screen(doc: Document, pool: list[Document], subject_names: list[str], day_ch
 
     if hype:
         flags.append(f"Hype language: {', '.join(hype)}")
+    if contradiction:
+        return done(Verdict.HELD, "price claim contradicted by exchange data; kept out until the outlet confirms it")
 
     events = material_events(doc.text)
     allegations = [e for e in events if e in ALLEGATIONS]
     if allegations:
         support = corroborating_sources(doc, pool, allegations, subject_names)
-        if doc.trust == Trust.MEDIA and support and not contradiction:
+        if doc.trust == Trust.MEDIA and support:
             return done(Verdict.ACCEPTED, f"allegation ({', '.join(allegations)}) corroborated by {', '.join(support)}")
         return done(Verdict.HELD, f"allegation ({', '.join(allegations)}) not used until confirmed by an exchange "
                                   "filing, the regulator or a second independent outlet")

@@ -22,6 +22,12 @@ SOCIAL_DOMAINS = (
     "twitter.com", "x.com", "t.me", "telegram.me", "whatsapp.com", "wa.me", "facebook.com",
     "instagram.com", "reddit.com", "youtube.com", "youtu.be", "sharechat.com",
 )
+OUTLET_NAME = re.compile(
+    r"\b(reuters|bloomberg|economic times|et now|livemint|mint|business standard|moneycontrol|hindu businessline|"
+    r"financial express|cnbc|ndtv|times of india|hindustan times|indian express|wall street journal|wsj|"
+    r"financial times|associated press|yahoo finance|barron'?s|marketwatch)\b",
+    re.IGNORECASE,
+)
 OFFICIAL_NAME = re.compile(
     r"\b(rbi|reserve bank|sebi|nse|bse|national stock exchange|bombay stock exchange|ministry of finance|pib)\b",
     re.IGNORECASE,
@@ -53,9 +59,16 @@ def classify(source_name: str, url: str | None) -> tuple[Trust, list[str]]:
         flags.append(f"Social media source ({host})")
     else:
         flags.append(f"Unrecognised website ({host})")
-    if OFFICIAL_NAME.search(source_name or ""):
-        flags.append(
-            f'Claims to come from an official body ("{source_name}") but the link is not an '
-            "official domain: possible impersonation"
-        )
+    official = OFFICIAL_NAME.search(source_name or "")
+    outlet = OUTLET_NAME.search(source_name or "")
+    if (official or outlet) and host is None:
+        flags.append(f'Names "{source_name}" but gives no link to check; add the original link to use it')
+    elif official:
+        flags.append(f'Claims to come from an official body ("{source_name}") but the link is on {host}: '
+                     "possible impersonation")
+    elif outlet and _matches(host, SOCIAL_DOMAINS):
+        flags.append(f'Names "{source_name}" but links to social media; treated as unverified')
+    elif outlet:
+        flags.append(f'Claims to come from a known news outlet ("{source_name}") but the link is on {host}: '
+                     "possible impersonation")
     return Trust.UNVERIFIED, flags
