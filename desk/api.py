@@ -21,8 +21,10 @@ from desk.config import (
     FEED_URL_MAX,
     MAX_DRAWDOWN_LIMIT,
     MAX_POSITION_WEIGHT,
+    MAX_REQUEST_BYTES,
     MAX_SECTOR_WEIGHT,
     MIN_CASH_WEIGHT,
+    RATE_LIMIT_MAX_CLIENTS,
     RATE_LIMIT_WINDOW_SECONDS,
     RATE_LIMITS,
     load_settings,
@@ -49,16 +51,33 @@ SECURITY_HEADERS = {
 }
 
 
+def client_address(request: Request) -> str:
+    """Return the caller's IP as the nearest proxy saw it.
+
+    Cloud Run appends the caller's IP as the last X-Forwarded-For entry. Earlier entries are
+    whatever the client sent, so trusting them would let anyone dodge the rate limit by
+    sending a new fake address with each request.
+    """
+    forwarded = request.headers.get("x-forwarded-for", "").rsplit(",", 1)[-1].strip()
+    return forwarded or (request.client.host if request.client else "unknown")
+
+
 class RateLimiter:
     """Sliding-window request limits per client, so nobody can drain the model budget in a loop."""
 
-    def __init__(self, limits: dict[str, int], window_seconds: float) -> None:
+    def __init__(self, limits: dict[str, int], window_seconds: float,
+                 max_clients: int = RATE_LIMIT_MAX_CLIENTS) -> None:
+        """Allow `limits[action]` requests per client in any `window_seconds` window."""
         self._limits = limits
         self._window = window_seconds
+        self._max_clients = max_clients
         self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
 
     def check(self, action: str, client: str) -> None:
+        """Record one request, or raise 429 with Retry-After if the client is over its limit."""
         now = time.monotonic()
+        if len(self._hits) > self._max_clients:
+            self._forget_idle(now)
         hits = self._hits[(action, client)]
         while hits and now - hits[0] >= self._window:
             hits.popleft()
@@ -68,8 +87,13 @@ class RateLimiter:
                                 headers={"Retry-After": str(retry)})
         hits.append(now)
 
+    def _forget_idle(self, now: float) -> None:
+        for key in [k for k, hits in self._hits.items() if not hits or now - hits[-1] >= self._window]:
+            del self._hits[key]
+
 
 class FeedItemIn(BaseModel):
+    """A live feed item as submitted. Every field is validated here, at the boundary."""
     title: str = Field(min_length=3, max_length=FEED_TITLE_MAX)
     body: str = Field(default="", max_length=FEED_BODY_MAX)
     source_name: str = Field(min_length=1, max_length=FEED_SOURCE_MAX)
@@ -96,6 +120,7 @@ class FeedItemIn(BaseModel):
 
 
 def create_app(desk: Desk | None = None, limits: dict[str, int] | None = None) -> FastAPI:
+    """Build the FastAPI app. Tests pass a desk with fakes and tighter rate limits."""
     desk = desk or Desk(YahooMarket(), LLMRouter(load_settings()))
     app = FastAPI(title="Signal Desk", description="Multi-agent AI research desk for Indian stocks. Education only.")
     analyses = asyncio.Semaphore(MAX_CONCURRENT_ANALYSES)
@@ -103,12 +128,16 @@ def create_app(desk: Desk | None = None, limits: dict[str, int] | None = None) -
 
     def limited(action: str):
         async def check(request: Request) -> None:
-            limiter.check(action, request.client.host if request.client else "unknown")
+            limiter.check(action, client_address(request))
         return Depends(check)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
-        response = await call_next(request)
+        declared = request.headers.get("content-length", "")
+        if declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
+            response = JSONResponse(status_code=413, content={"detail": "Request body is too large"})
+        else:
+            response = await call_next(request)
         response.headers.update(SECURITY_HEADERS)
         return response
 

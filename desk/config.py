@@ -41,6 +41,7 @@ TRADING_DAYS_PER_YEAR = 252
 # --- Forecast --------------------------------------------------------------
 FORECAST_HORIZON_DAYS = 20  # trading days, about 4 calendar weeks
 FORECAST_HORIZON_LABEL = "4 weeks"
+COIN_FLIP = 0.5  # the no-information probability every forecast is measured against
 PRIOR_PSEUDO_COUNTS = 10  # per side; shrinks the historical base rate toward 50%
 LOGIT_STEP_PER_WEIGHT = 0.08
 MAX_TOTAL_LOGIT_SHIFT = 0.6
@@ -66,10 +67,14 @@ FEED_MAX_ITEMS = 200
 # Requests per client per window on the endpoints that spend model budget or add state.
 RATE_LIMIT_WINDOW_SECONDS = 600
 RATE_LIMITS = {"analyze": 12, "feed": 30, "explain": 20}
+RATE_LIMIT_MAX_CLIENTS = 10_000  # forget idle clients past this many, so the table cannot grow without bound
+# A full feed item is under 6 KB of JSON; 64 KB leaves room for escaped Unicode and rejects oversized bodies early.
+MAX_REQUEST_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
 class Settings:
+    """API keys and model choices read from the environment."""
     groq_api_key: str
     gemini_api_key: str
     groq_model: str
