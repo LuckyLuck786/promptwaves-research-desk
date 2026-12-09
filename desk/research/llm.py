@@ -137,7 +137,9 @@ class LLMRouter:
         any_ready = any(self._resting.get(m, 0.0) <= now for _, m in attempts)
         errors: list[str] = []
         skipped: list[str] = []
-        for provider, model in attempts:
+        pending = list(attempts)
+        while pending:
+            provider, model = pending.pop(0)
             if any_ready and self._resting.get(model, 0.0) > now:
                 skipped.append(f"{model} resting after a recent limit")
                 continue
@@ -157,6 +159,9 @@ class LLMRouter:
                 skipped.append(f"{model} {_short(exc)}")
                 if rest := cooldown_for(exc):
                     self._resting[model] = time.monotonic() + rest
+                if isinstance(exc, httpx.TimeoutException) and model != lead_model:
+                    # A timeout usually means the whole provider is congested, so try the other one next.
+                    pending.sort(key=lambda attempt: attempt[0] == provider)
         raise LLMError(f"All models failed for {role}: " + " | ".join(errors))
 
     async def _call(self, provider: str, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:

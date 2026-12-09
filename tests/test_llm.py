@@ -20,7 +20,10 @@ def router(script: dict[str, list[httpx.Response]]):
         model = body.get("model") or request.url.path.split("/models/")[1].split(":")[0]
         calls.append((model, body))
         queue = script.get(model) or [httpx.Response(403, json={"error": "blocked"})]
-        return queue.pop(0) if len(queue) > 1 else queue[0]
+        answer = queue.pop(0) if len(queue) > 1 else queue[0]
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
     return LLMRouter(SETTINGS, httpx.AsyncClient(transport=httpx.MockTransport(handle))), calls
 
@@ -36,6 +39,19 @@ def test_lead_model_is_tried_first_and_falls_back_when_overloaded():
     assert [m for m, _ in calls] == ["gj", "gm"]
     assert usage.model == "gm" and usage.fallback
     assert usage.skipped == ["gj overloaded (HTTP 503)"]
+
+
+def test_a_timeout_tries_the_other_provider_before_more_models_of_the_same_one():
+    r, calls = router({"gm": [httpx.ReadTimeout("slow")], "gq": [httpx.Response(200, json=OK_GROQ)]})
+    _, usage = run(r, GEMINI)
+    assert [m for m, _ in calls] == ["gm", "gq"]
+    assert usage.provider == GROQ and usage.skipped == ["gm timed out"]
+
+
+def test_a_lead_model_timeout_still_falls_back_within_its_provider():
+    r, calls = router({"gj": [httpx.ReadTimeout("slow")], "gm": [httpx.Response(200, json=OK_GEMINI)]})
+    _, usage = run(r, GEMINI, lead="gj")
+    assert [m for m, _ in calls] == ["gj", "gm"] and usage.provider == GEMINI
 
 
 def test_short_rate_limit_is_waited_out_on_the_same_model():
