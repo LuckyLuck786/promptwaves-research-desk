@@ -61,16 +61,25 @@ The tests run offline against a fake market and a scripted LLM. They cover injec
 
 ## Deploy (Google Cloud Run)
 
+Needs the [gcloud CLI](https://cloud.google.com/sdk/docs/install), signed in, and a project with billing linked. Keys come from `.env` and go into Secret Manager, never into the image.
+
 ```bash
-gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
-printf '%s' "$GROQ_API_KEY" | gcloud secrets create groq-api-key --data-file=-
-printf '%s' "$GEMINI_API_KEY" | gcloud secrets create gemini-api-key --data-file=-
+PROJECT_ID=your-project-id
+set -a; . ./.env; set +a
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com --project "$PROJECT_ID"
+SA="$(gcloud projects describe "$PROJECT_ID" --format='value(projectNumber)')-compute@developer.gserviceaccount.com"
+gcloud projects add-iam-policy-binding "$PROJECT_ID" --member="serviceAccount:$SA" --role=roles/run.builder --condition=None
+printf '%s' "$GROQ_API_KEY" | gcloud secrets create groq-api-key --data-file=- --project "$PROJECT_ID"
+printf '%s' "$GEMINI_API_KEY" | gcloud secrets create gemini-api-key --data-file=- --project "$PROJECT_ID"
+for s in groq-api-key gemini-api-key; do
+  gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor --project "$PROJECT_ID"
+done
 gcloud run deploy signal-desk --source . --region asia-south1 --allow-unauthenticated \
-  --max-instances 1 --memory 1Gi --timeout 300 \
+  --max-instances 1 --memory 1Gi --timeout 300 --project "$PROJECT_ID" \
   --set-secrets GROQ_API_KEY=groq-api-key:latest,GEMINI_API_KEY=gemini-api-key:latest
 ```
 
-`--max-instances 1` keeps the live feed and forecasts in one place during judging, because state is held in memory. The Cloud Run service account needs `roles/secretmanager.secretAccessor` on both secrets.
+`roles/run.builder` lets Cloud Build build the image; `secretAccessor` lets the service read the keys. `--max-instances 1` keeps the live feed and forecasts in one place during judging, because state is held in memory.
 
 ## Data sources
 
@@ -80,8 +89,10 @@ gcloud run deploy signal-desk --source . --region asia-south1 --allow-unauthenti
 ## Models and tools used
 
 - **Groq** (`openai/gpt-oss-120b`, low reasoning effort): bull and skeptic analysts and the bull rebuttal.
-- **Google Gemini** (`gemini-3.5-flash`, low thinking level): bear analyst, bear rebuttal, judge and plain-language explainer.
-- Fallback chain when a model is rate-limited or overloaded: `gpt-oss-120b`, then `gpt-oss-20b`, then the Gemini chain (`gemini-3.5-flash`, `gemini-3.8-flash`, `gemini-3.6-flash`), or the reverse order for Gemini roles. Each run reports the model used per call, tokens and fallbacks. A typical analysis is 7 calls, about 8,000 input and 2,800 output tokens, and 40 to 60 seconds.
+- **Google Gemini** (`gemini-3.5-flash`, low thinking level, default temperature as Google recommends for Gemini 3+): bear analyst, bear rebuttal and plain-language explainer.
+- **Judge**: tries `gemini-4-hydrogen` first, capped at 40 seconds because it is often overloaded on the free tier, then falls back to `gemini-3.5-flash`. In side-by-side tests on identical claims its reasoning was more complete (it used the base rate and flagged undated figures).
+- Fallback chain when a model is rate-limited or overloaded: `gpt-oss-120b`, then `gpt-oss-20b`, then the Gemini chain (`gemini-3.5-flash`, `gemini-3.8-flash`, `gemini-3.6-flash`), or the reverse order for Gemini roles. A rate limit with a short `retry-after` (20 seconds or less) is waited out once on the same model first, so the debate keeps both model families. Each run reports the model used per call, tokens and fallbacks. A typical analysis is 7 calls, about 8,000 input and 2,800 output tokens, and 20 to 60 seconds.
+- Override with `GROQ_MODEL`, `GEMINI_MODEL` and `GEMINI_JUDGE_MODEL` (set it empty to skip the lead judge model).
 - Backend: FastAPI, httpx, pandas and numpy. Frontend: plain HTML, CSS and JavaScript (no build step, no external scripts).
 
 ## AI coding assistant disclosure

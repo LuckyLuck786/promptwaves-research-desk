@@ -1,0 +1,15 @@
+# Files never uploaded by `gcloud run deploy --source`. Keys go through Secret Manager.
+.gcloudignore
+.git
+.gitignore
+.env
+.env.*
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.ruff_cache/
+.claude/
+.DS_Store
+tests/
+.github/
