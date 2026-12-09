@@ -4,7 +4,7 @@ An autonomous AI research desk for Indian stocks that is **right, sourced and ha
 
 Three AI analysts (bull, bear, skeptic) research an NSE stock from live market data and news, then debate it. A judge agent weighs the debate. The desk turns the judge's weighed evidence into a testable probability of beating the NIFTY 50 over 4 weeks. Every claim cites a document and an exact passage, and claims that don't check out are thrown away. Rumours, coordinated hype and prompt injections are screened out before any model sees them. A paper portfolio sizes positions inside hard risk limits, and everything is explained in plain English or Hindi for a first-time investor.
 
-**Live demo:** https://signal-desk-381741146904.asia-south1.run.app (Google Cloud Run, Mumbai). State is held in memory, so the feed and forecasts reset when the service restarts.
+**Live demo:** https://signal-desk-381741146904.asia-south1.run.app (Google Cloud Run, Mumbai). State is held in memory, so the feed and forecasts reset when the service restarts. The live demo runs on Groq only, so every role uses `gpt-oss-120b` or `gpt-oss-20b`. Groq's free-tier limit on tokens per minute fits about one analysis a minute. A second analysis inside that minute may run on the smaller model or skip the rebuttals, and the run warnings say so.
 
 > Education only, not investment advice. Paper trades only. No real money, no broker connection.
 
