@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from desk.config import FORECAST_HORIZON_DAYS, PRIOR_PSEUDO_COUNTS, TRADING_DAYS_PER_YEAR
+from desk.config import COIN_FLIP, FORECAST_HORIZON_DAYS, PRIOR_PSEUDO_COUNTS, TRADING_DAYS_PER_YEAR
 
 ONE_YEAR = TRADING_DAYS_PER_YEAR
 VOL_WINDOW = 60
@@ -15,12 +15,14 @@ VOL_WINDOW = 60
 
 @dataclass(frozen=True)
 class BaseRate:
+    """How often the stock beat the index in past non-overlapping forecast windows."""
     wins: int
     windows: int
 
     @property
     def raw(self) -> float:
-        return self.wins / self.windows if self.windows else 0.5
+        """Unadjusted hit rate; a coin flip when there is no history."""
+        return self.wins / self.windows if self.windows else COIN_FLIP
 
     @property
     def shrunk(self) -> float:
@@ -30,6 +32,7 @@ class BaseRate:
 
 @dataclass(frozen=True)
 class PriceStats:
+    """Price, return and risk figures for one stock against the benchmark."""
     last_close: float
     last_date: str
     change_1d_pct: float
@@ -45,6 +48,7 @@ class PriceStats:
 
 
 def pct_change(series: pd.Series, days: int) -> float:
+    """Percent change over the last `days` trading days."""
     s = series.dropna()
     if len(s) <= days:
         raise ValueError(f"Need more than {days} closes, got {len(s)}")
@@ -52,11 +56,13 @@ def pct_change(series: pd.Series, days: int) -> float:
 
 
 def annualised_vol(series: pd.Series, window: int = VOL_WINDOW) -> float:
+    """Annualised standard deviation of daily returns over the last `window` days."""
     daily = series.dropna().pct_change().dropna().tail(window)
     return float(daily.std() * math.sqrt(TRADING_DAYS_PER_YEAR))
 
 
 def beta(stock: pd.Series, index: pd.Series, window: int = ONE_YEAR) -> float:
+    """Sensitivity of the stock's daily returns to the index over the last `window` days."""
     joined = pd.concat([stock, index], axis=1).dropna().pct_change().dropna().tail(window)
     var = joined.iloc[:, 1].var()
     return float(joined.iloc[:, 0].cov(joined.iloc[:, 1]) / var) if var else 1.0
@@ -78,6 +84,7 @@ def base_rate(stock: pd.Series, index: pd.Series, horizon: int = FORECAST_HORIZO
 
 
 def price_stats(stock: pd.Series, index: pd.Series) -> PriceStats:
+    """Compute every price statistic the desk shows and cites for one stock."""
     s = stock.dropna()
     year = s.tail(ONE_YEAR)
     return PriceStats(

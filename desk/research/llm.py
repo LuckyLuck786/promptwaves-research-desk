@@ -12,6 +12,7 @@ import logging
 import re
 import time
 from dataclasses import asdict, dataclass, field
+from http import HTTPStatus
 
 import httpx
 
@@ -40,11 +41,13 @@ log = logging.getLogger(__name__)
 
 
 class LLMError(RuntimeError):
+    """Raised when every model for a role has failed."""
     pass
 
 
 @dataclass
 class Usage:
+    """Tokens, time and fallbacks for one model call, shown in the run details."""
     role: str
     provider: str
     model: str
@@ -55,10 +58,12 @@ class Usage:
     skipped: list[str] = field(default_factory=list)  # models tried first and why they failed
 
     def to_dict(self) -> dict:
+        """Return the usage record as plain JSON-ready data."""
         return asdict(self)
 
 
 def parse_json(text: str) -> dict:
+    """Parse the first JSON object in a model reply, tolerating code fences and chatter."""
     try:
         value = json.loads(text)
     except json.JSONDecodeError:
@@ -72,6 +77,7 @@ def parse_json(text: str) -> dict:
 
 
 FAILURE_LABELS = {402: "out of prepaid credit", 429: "rate limited", 503: "overloaded", 500: "server error", 403: "not enabled", 404: "unavailable"}
+LASTING_FAILURES = (HTTPStatus.PAYMENT_REQUIRED, HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND)
 
 
 def _short(exc: Exception) -> str:
@@ -102,15 +108,17 @@ def cooldown_for(exc: Exception) -> float:
     """How long to skip a model after this failure. 0 means try it again next time."""
     if isinstance(exc, httpx.HTTPStatusError):
         code = exc.response.status_code
-        if code == 429:
+        if code == HTTPStatus.TOO_MANY_REQUESTS:
             return min(retry_after(exc.response) or BUSY_COOLDOWN_SECONDS, MAX_COOLDOWN_SECONDS)
-        if code in (402, 403, 404):  # billing, access or model problems don't clear in minutes
+        if code in LASTING_FAILURES:  # billing, access or model problems don't clear in minutes
             return MAX_COOLDOWN_SECONDS
-        return BUSY_COOLDOWN_SECONDS if code >= 500 else 0.0
+        return BUSY_COOLDOWN_SECONDS if code >= HTTPStatus.INTERNAL_SERVER_ERROR else 0.0
     return BUSY_COOLDOWN_SECONDS if isinstance(exc, (httpx.TimeoutException, httpx.TransportError)) else 0.0
 
 
 class LLMRouter:
+    """Routes each role to a provider and fails over across models and providers."""
+
     def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
         self._s = settings
         self._client = client or httpx.AsyncClient(timeout=LLM_TIMEOUT_SECONDS)
@@ -118,6 +126,7 @@ class LLMRouter:
 
     @property
     def providers(self) -> list[str]:
+        """Providers with a configured key, in preference order."""
         keys = ((GROQ, self._s.groq_api_key), (GEMINI, self._s.gemini_api_key), (GATEWAY, self._s.gateway_api_key))
         return [p for p, key in keys if key]
 
@@ -138,6 +147,7 @@ class LLMRouter:
 
     @property
     def judge_model(self) -> str | None:
+        """The stronger model the judge tries first, if one is configured."""
         if GEMINI in self.providers:
             return self._s.judge_model or None
         if GATEWAY in self.providers:
@@ -145,6 +155,7 @@ class LLMRouter:
         return None
 
     def describe(self) -> dict[str, str]:
+        """Model chains per provider, for the About line and run details."""
         models = {p: " > ".join(self.models(p)) for p in self.providers}
         if self.judge_model:
             models["judge"] = f"{self.judge_model} first"
@@ -201,7 +212,7 @@ class LLMRouter:
             return await call(model, system, user, timeout)
         except httpx.HTTPStatusError as exc:
             wait = retry_after(exc.response)
-            if exc.response.status_code != 429 or wait is None or wait > RETRY_AFTER_MAX_SECONDS:
+            if exc.response.status_code != HTTPStatus.TOO_MANY_REQUESTS or wait is None or wait > RETRY_AFTER_MAX_SECONDS:
                 raise
         await asyncio.sleep(wait)
         return await call(model, system, user, timeout)

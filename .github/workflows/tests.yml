@@ -17,7 +17,11 @@ jobs:
         with:
           version: "0.13.7"
       - run: uv sync --frozen
-      - name: Lint (ruff, including bandit security rules)
+      - name: Lint (ruff, including bandit security rules and docstrings)
         run: uv run ruff check desk tests
-      - name: Tests with coverage (fails below 90%)
-        run: uv run pytest -q --cov=desk --cov-report=term-missing --cov-fail-under=90
+      - name: Audit locked dependencies for known vulnerabilities (pip-audit)
+        run: |
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+          uvx pip-audit==2.9.0 -r "$RUNNER_TEMP/requirements.txt" --disable-pip
+      - name: Tests with coverage (fails below 95%)
+        run: uv run pytest -q --cov=desk --cov-report=term-missing --cov-fail-under=95

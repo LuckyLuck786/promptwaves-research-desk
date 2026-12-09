@@ -62,10 +62,12 @@ BIG_MOVE_PCT = 5.0
 
 
 def material_events(text: str) -> list[str]:
+    """Names of price-moving events (fraud, raid, default...) the text claims."""
     return [name for name, pattern in MATERIAL_EVENTS.items() if pattern.search(text)]
 
 
 def hype_signals(text: str) -> list[str]:
+    """Pump-style phrases and all-caps shouting found in the text."""
     found = [label for pattern, label in HYPE_PATTERNS if pattern.search(text)]
     letters = [c for c in text if c.isalpha()]
     if len(letters) >= CAPS_MIN_LETTERS and sum(c.isupper() for c in letters) / len(letters) > CAPS_RATIO_LIMIT:
@@ -79,6 +81,7 @@ def _shingles(text: str) -> set[tuple[str, ...]]:
 
 
 def similarity(a: str, b: str) -> float:
+    """Jaccard similarity of word shingles, used to spot coordinated copy-paste posts."""
     sa, sb = _shingles(a), _shingles(b)
     return len(sa & sb) / len(sa | sb) if sa and sb else 0.0
 

@@ -35,6 +35,7 @@ OFFICIAL_NAME = re.compile(
 
 
 def domain_of(url: str | None) -> str | None:
+    """Return the lower-case host without www., or None for a missing link."""
     if not url:
         return None
     host = urlparse(url).hostname

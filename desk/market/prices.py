@@ -25,13 +25,22 @@ class MarketDataError(RuntimeError):
 class Market(Protocol):
     """What the desk needs from a market data provider. Tests pass a fake."""
 
-    def closes(self) -> pd.DataFrame: ...
-    def profile(self, ticker: str) -> dict[str, Any]: ...
-    def quarterly_income(self, ticker: str) -> pd.DataFrame: ...
-    def news(self, ticker: str) -> list[dict[str, Any]]: ...
+    def closes(self) -> pd.DataFrame:
+        """Adjusted daily closes, one column per watchlist ticker and the benchmark."""
+
+    def profile(self, ticker: str) -> dict[str, Any]:
+        """Company profile and ratios for one ticker."""
+
+    def quarterly_income(self, ticker: str) -> pd.DataFrame:
+        """Quarterly income statement, newest quarter first."""
+
+    def news(self, ticker: str) -> list[dict[str, Any]]:
+        """Recent news items for one ticker."""
 
 
 class YahooMarket:
+    """Live Yahoo Finance data with a short in-memory cache, safe to call from threads."""
+
     def __init__(self, cache_seconds: int = MARKET_CACHE_SECONDS) -> None:
         self._cache_seconds = cache_seconds
         self._lock = threading.Lock()
@@ -67,10 +76,13 @@ class YahooMarket:
         return self._cached("closes", fetch)
 
     def profile(self, ticker: str) -> dict[str, Any]:
+        """Company profile and ratios for one ticker, cached."""
         return self._cached(f"profile:{ticker}", lambda: yf.Ticker(ticker).info or {})
 
     def quarterly_income(self, ticker: str) -> pd.DataFrame:
+        """Quarterly income statement for one ticker, cached."""
         return self._cached(f"qis:{ticker}", lambda: yf.Ticker(ticker).quarterly_income_stmt)
 
     def news(self, ticker: str) -> list[dict[str, Any]]:
+        """The latest news items for one ticker, capped and cached."""
         return self._cached(f"news:{ticker}", lambda: (yf.Ticker(ticker).news or [])[:MAX_NEWS_PER_TICKER])

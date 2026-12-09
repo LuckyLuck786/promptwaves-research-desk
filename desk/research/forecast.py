@@ -13,6 +13,7 @@ from datetime import date, timedelta
 
 from desk.config import (
     BENCHMARK_NAME,
+    COIN_FLIP,
     FORECAST_HORIZON_LABEL,
     LOGIT_STEP_PER_WEIGHT,
     MAX_TOTAL_LOGIT_SHIFT,
@@ -28,6 +29,7 @@ TRUST_MULTIPLIER = {Trust.DATA: 1.0, Trust.OFFICIAL: 1.0, Trust.MEDIA: 0.7, Trus
 
 @dataclass
 class Factor:
+    """One verified claim the judge weighted, and how far it moved the forecast."""
     claim_id: str
     direction: int  # +1 helps outperformance, -1 hurts it
     weight: int
@@ -36,11 +38,13 @@ class Factor:
     shift_pp: float = 0.0  # filled in by `combine`
 
     def to_dict(self) -> dict:
+        """Return this record as plain JSON-ready data."""
         return asdict(self)
 
 
 @dataclass
 class Forecast:
+    """A dated, checkable probability that the stock beats the index."""
     ticker: str
     probability: float
     base_rate: float
@@ -52,6 +56,7 @@ class Forecast:
     factors: list[Factor]
 
     def to_dict(self) -> dict:
+        """Return this record as plain JSON-ready data."""
         d = asdict(self)
         d["factors"] = [f.to_dict() for f in self.factors]
         return d
@@ -79,9 +84,10 @@ def combine(base_rate: float, factors: list[Factor]) -> float:
 
 
 def make_forecast(ticker: str, symbol: str, base_rate: float, factors: list[Factor], today: date | None = None) -> Forecast:
+    """Combine the base rate and weighted factors into a dated forecast."""
     p = combine(base_rate, factors)
     made = today or date.today()
-    direction = "outperform" if p >= 0.5 else "underperform"
+    direction = "outperform" if p >= COIN_FLIP else "underperform"
     pct = round(p * 100)
     return Forecast(
         ticker=ticker, probability=round(p, 3), base_rate=round(base_rate, 3), direction=direction,

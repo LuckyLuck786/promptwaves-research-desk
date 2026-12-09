@@ -27,6 +27,7 @@ TRANSLATE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "₹"
 
 @dataclass
 class Claim:
+    """One agent claim with its cited document, quote and verification result."""
     id: str
     agent: str
     claim: str
@@ -40,10 +41,12 @@ class Claim:
     match: str = ""  # the passage actually found in the document, for highlighting near-verbatim quotes
 
     def to_dict(self) -> dict:
+        """Return the claim as plain JSON-ready data."""
         return asdict(self)
 
 
 def normalize(text: str) -> str:
+    """Fold case, typographic punctuation, spacing and thousands separators for matching."""
     text = unicodedata.normalize("NFKC", text or "").translate(TRANSLATE).lower()
     text = DIGIT_COMMA.sub("", text)
     return re.sub(r"\s+", " ", text).strip(" .\"'")

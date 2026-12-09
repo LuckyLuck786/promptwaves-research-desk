@@ -9,6 +9,7 @@ MARKET_WIDE = "MARKET"
 
 @dataclass(frozen=True)
 class Stock:
+    """One watchlist stock: Yahoo ticker, company name, sector and press aliases."""
     ticker: str
     name: str
     sector: str
@@ -16,10 +17,12 @@ class Stock:
 
     @property
     def symbol(self) -> str:
+        """NSE symbol without the Yahoo .NS suffix."""
         return self.ticker.removesuffix(".NS")
 
     @property
     def names(self) -> list[str]:
+        """Every name a headline might use for this company."""
         return [self.name, self.symbol, *self.aliases]
 
 
@@ -42,6 +45,7 @@ BY_TICKER: dict[str, Stock] = {s.ticker: s for s in WATCHLIST}
 
 
 def get_stock(ticker: str) -> Stock:
+    """Look up a watchlist stock by ticker. Raises KeyError for unknown tickers."""
     try:
         return BY_TICKER[ticker]
     except KeyError:

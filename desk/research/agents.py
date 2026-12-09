@@ -17,6 +17,7 @@ MAX_REBUTTALS = 2
 
 @dataclass(frozen=True)
 class Role:
+    """A debate agent: its name, mandate and preferred model provider."""
     name: str
     title: str
     provider: str
@@ -48,6 +49,7 @@ def _attr(value: str | None) -> str:
 
 
 def evidence_block(docs: list[Document]) -> str:
+    """Fence the accepted documents as untrusted data for a prompt."""
     lines = ["<evidence>"]
     for d in docs:
         lines.append(f'<doc id="{d.id}" title="{_attr(d.title)}" source="{_attr(d.source_name)}" '
@@ -64,6 +66,7 @@ def _stock_line(stock: Stock) -> str:
 
 
 def debate_prompt(role: Role, stock: Stock, evidence: str) -> tuple[str, str]:
+    """System and user prompts for an analyst's opening claims."""
     lo, hi = CLAIMS_PER_AGENT
     system = f"You are the {role.title} on an equity research desk that serves first-time investors in India.\n{RULES}"
     user = (
@@ -80,6 +83,7 @@ def _claim_lines(claims: list[Claim]) -> str:
 
 
 def rebuttal_prompt(role: Role, stock: Stock, evidence: str, opposing: list[Claim]) -> tuple[str, str]:
+    """System and user prompts for an analyst rebutting the opposing claims."""
     system = f"You are the {role.title} on an equity research desk.\n{RULES}"
     user = (
         f"{_stock_line(stock)}\nYour opponent made these verified claims:\n{_claim_lines(opposing)}\n\n"
@@ -92,6 +96,7 @@ def rebuttal_prompt(role: Role, stock: Stock, evidence: str, opposing: list[Clai
 
 def judge_prompt(stock: Stock, base_rate_text: str, claims: list[Claim], rebuttals: list[Claim],
                  screening_notes: list[str], change_notes: list[str]) -> tuple[str, str]:
+    """System and user prompts for the judge that picks and weights verified claims."""
     system = (
         "You are the head of an equity research desk. You weigh a debate between a bull, a bear and a risk analyst "
         "and form the desk's thesis. Only the verified claims listed are usable. You do not set the probability: "
@@ -118,6 +123,7 @@ def judge_prompt(stock: Stock, base_rate_text: str, claims: list[Claim], rebutta
 
 
 def explain_prompt(language: str, payload: dict) -> tuple[str, str]:
+    """System and user prompts for the plain-language explanation in one language."""
     system = (
         "You explain stock research to a first-time investor in India who knows nothing about finance. "
         "Use short sentences. Avoid jargon; if a term is needed, explain it in brackets. Never promise returns and "

@@ -33,6 +33,7 @@ def _crore(value: float) -> str:
 
 
 def price_document(stock: Stock, st: PriceStats) -> Document:
+    """Price, return, volatility and beta figures as one citable document."""
     # The past-window record is left out on purpose: it is the forecast's starting point
     # (the base rate), so letting agents cite it as evidence would count it twice.
     text = (
@@ -52,6 +53,7 @@ def price_document(stock: Stock, st: PriceStats) -> Document:
 
 
 def profile_document(stock: Stock, info: dict[str, Any], today: date | None = None) -> Document | None:
+    """Company size and valuation ratios, or None if the source has none."""
     as_of = (today or date.today()).isoformat()
     parts: list[str] = []
     if info.get("industry"):
@@ -87,6 +89,7 @@ def profile_document(stock: Stock, info: dict[str, Any], today: date | None = No
 
 
 def results_document(stock: Stock, income: pd.DataFrame, today: date | None = None) -> Document | None:
+    """The last two quarters' results, one figure per sentence, flagged if stale."""
     if income is None or income.empty:
         return None
     rows = [r for r in RESULT_ROWS if r in income.index
@@ -115,6 +118,7 @@ def results_document(stock: Stock, income: pd.DataFrame, today: date | None = No
 
 
 def news_documents(stock: Stock, items: list[dict[str, Any]]) -> list[Document]:
+    """One document per news item, trust-tiered by the link's domain."""
     docs = []
     for n, item in enumerate(items, start=1):
         content = item.get("content") or {}

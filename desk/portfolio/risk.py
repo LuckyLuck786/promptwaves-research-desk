@@ -11,6 +11,7 @@ import pandas as pd
 
 from desk.config import (
     BENCHMARK_TICKER,
+    COIN_FLIP,
     MAX_DRAWDOWN_LIMIT,
     MAX_POSITION_WEIGHT,
     MAX_SECTOR_WEIGHT,
@@ -38,6 +39,7 @@ STRESS_SCENARIOS: dict[str, dict] = {
 
 @dataclass
 class Holding:
+    """One paper position with its forecast, weight and size."""
     ticker: str
     symbol: str
     sector: str
@@ -49,6 +51,7 @@ class Holding:
     value_inr: float
 
     def to_dict(self) -> dict:
+        """Return the holding as plain JSON-ready data."""
         return asdict(self)
 
 
@@ -67,6 +70,7 @@ def _cap_sectors(w: pd.Series, sectors: dict[str, str]) -> pd.Series:
 
 
 def max_drawdown(returns: pd.Series) -> float:
+    """Largest peak-to-trough fall of compounded returns, as a positive fraction."""
     wealth = (1 + returns).cumprod()
     return float((1 - wealth / wealth.cummax()).max()) if len(wealth) else 0.0
 
@@ -74,7 +78,7 @@ def max_drawdown(returns: pd.Series) -> float:
 def target_weights(probabilities: dict[str, float], closes: pd.DataFrame) -> pd.Series:
     """Size by edge over a coin flip divided by volatility, then apply every limit."""
     sectors = {s.ticker: s.sector for s in WATCHLIST}
-    edges = {t: p - 0.5 for t, p in probabilities.items() if p - 0.5 >= MIN_EDGE}
+    edges = {t: p - COIN_FLIP for t, p in probabilities.items() if p - COIN_FLIP >= MIN_EDGE}
     if not edges:
         return pd.Series(dtype=float)
     raw = pd.Series({t: e / annualised_vol(closes[t]) for t, e in edges.items()})
@@ -83,6 +87,7 @@ def target_weights(probabilities: dict[str, float], closes: pd.DataFrame) -> pd.
 
 
 def build_portfolio(probabilities: dict[str, float], researched: set[str], closes: pd.DataFrame) -> dict:
+    """Size the paper portfolio, enforce every limit, and report VaR and stress tests."""
     by_ticker = {s.ticker: s for s in WATCHLIST}
     w = target_weights(probabilities, closes)
     daily = closes.pct_change().dropna().tail(TRADING_DAYS_PER_YEAR)
