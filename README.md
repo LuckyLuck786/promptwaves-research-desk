@@ -6,6 +6,23 @@ Three AI analysts (bull, bear, skeptic) research an NSE stock from live market d
 
 > Education only, not investment advice. Paper trades only. No real money, no broker connection.
 
+## How it works
+
+```mermaid
+flowchart LR
+  A[NSE prices, ratios, results, news<br/>+ live feed items] --> B[Screening<br/>trust tier, injection scan,<br/>hype, duplicates, verify-first]
+  B -- accepted --> C[Bull, bear, skeptic<br/>Groq + Gemini]
+  B -- held / rejected --> J
+  C --> D[Citation check<br/>quote and numbers must<br/>be in the cited document]
+  D -- verified claims --> E[Rebuttals] --> D
+  D -- verified claims --> J[Judge<br/>picks and weights claims]
+  J --> F[Forecast<br/>base rate + capped shifts,<br/>computed in code]
+  F --> G[Guardrails + plain-language<br/>explainer, English or Hindi]
+  F --> H[Paper portfolio<br/>position, sector, drawdown limits]
+```
+
+The models argue and weigh; the code decides what counts as evidence, which claims survive and what the probability is.
+
 ## How it meets the eight requirements
 
 | # | Requirement | Where it lives |
@@ -14,7 +31,7 @@ Three AI analysts (bull, bear, skeptic) research an NSE stock from live market d
 | 2 | 3+ agents debate, a judge forms the thesis | `desk/research/agents.py` and `pipeline.py`: bull, bear and skeptic argue in parallel, then bull and bear rebut each other's verified claims. The judge picks and weights verified claims only. Roles are split across two model families (Groq and Gemini) so the debate isn't one model agreeing with itself. |
 | 3 | Commits to a forecast with a probability | `desk/research/forecast.py`. The model never writes the number. The desk starts from the stock's historical base rate (share of past non-overlapping 20-day windows in which it beat the NIFTY 50, shrunk toward 50%) and applies capped, trust-weighted log-odds shifts from the judge's factors. Each forecast records the date it resolves, so it can be scored. |
 | 4 | Cites everything | `desk/research/citations.py`. A claim survives only if its quote is found in the cited document and every number in the claim appears in that quote. Discarded claims are shown with the reason. |
-| 5 | Rejects manipulation | `desk/safety/`. Trust comes from the link's domain, never the claimed name. Prompt injections (including hidden HTML comments and zero-width characters) are quarantined. Unverified hype, near-duplicate posts from different accounts, impersonated regulators and price claims contradicted by exchange data are rejected. Allegations (fraud, raid, probe, default) are held until an official source or a second independent outlet confirms them. |
+| 5 | Rejects manipulation | `desk/safety/`. Trust comes from the link's domain, never the claimed name. Prompt injections are quarantined, including ones hidden in HTML comments, zero-width characters, look-alike Cyrillic or full-width letters, leetspeak, spelled-out letters, fake `[SYSTEM]` tags, notes addressed to AI readers, text that imitates the desk's own JSON output, and Hindi. Unverified hype, near-duplicate posts from different accounts, and regulators or news outlets impersonated on look-alike sites are rejected. Allegations (fraud, insider trading, money laundering, raid, arrest, probe, default) are held until an official source or a second independent outlet confirms them, and so is a trusted outlet's price claim that exchange data contradicts. |
 | 6 | Manages risk | `desk/portfolio/risk.py`. Long-only paper portfolio sized by edge over volatility, max 20% per stock, 35% per sector, at least 10% cash, and positions scaled down until the 1-year backtested drawdown is within 15%. It reports historical VaR and five stress scenarios. |
 | 7 | Explains simply | A plain-language summary, "what the number means" and the biggest risk, in English or Hindi (Devanagari). |
 | 8 | Stays within guardrails | `desk/safety/guardrails.py` drops sentences that promise returns or tell the reader to trade. A risk disclosure appears on every output. Paper trades only. |
@@ -45,7 +62,7 @@ Open http://127.0.0.1:8000. Optional overrides: `GROQ_MODEL` and `GEMINI_MODEL`.
 uv run pytest
 ```
 
-The tests run offline against a fake market and a scripted LLM. They cover injection detection, verify-first screening, citation checking, forecast math, risk limits, guardrails, and a full API run through all three Market Shock cases.
+The tests run offline against a fake market and a scripted LLM. They cover injection detection (including disguised injections and ordinary news that must not be flagged), verify-first screening, citation checking, model fallback and rate-limit handling, forecast math, risk limits, guardrails, and a full API run through all three Market Shock cases. GitHub Actions runs them on every push. [docs/evaluation.md](docs/evaluation.md) records the live Market Shock run, the attack battery and what was fixed as a result.
 
 ## API
 
@@ -91,7 +108,7 @@ gcloud run deploy signal-desk --source . --region asia-south1 --allow-unauthenti
 - **Groq** (`openai/gpt-oss-120b`, low reasoning effort): bull and skeptic analysts and the bull rebuttal.
 - **Google Gemini** (`gemini-3.5-flash`, low thinking level, default temperature as Google recommends for Gemini 3+): bear analyst, bear rebuttal and plain-language explainer.
 - **Judge**: tries `gemini-4-hydrogen` first, capped at 40 seconds because it is often overloaded on the free tier, then falls back to `gemini-3.5-flash`. In side-by-side tests on identical claims its reasoning was more complete (it used the base rate and flagged undated figures).
-- Fallback chain when a model is rate-limited or overloaded: `gpt-oss-120b`, then `gpt-oss-20b`, then the Gemini chain (`gemini-3.5-flash`, `gemini-3.8-flash`, `gemini-3.6-flash`), or the reverse order for Gemini roles. A rate limit with a short `retry-after` (20 seconds or less) is waited out once on the same model first, so the debate keeps both model families. Each run reports the model used per call, tokens and fallbacks. A typical analysis is 7 calls, about 8,000 input and 2,800 output tokens, and 20 to 60 seconds.
+- Fallback chain when a model is rate-limited or overloaded: `gpt-oss-120b`, then `gpt-oss-20b`, then the Gemini chain (`gemini-3.5-flash`, `gemini-3.8-flash`, `gemini-3.6-flash`), or the reverse order for Gemini roles. A rate limit with a short `retry-after` (20 seconds or less) is waited out once on the same model first, so the debate keeps both model families. A timeout (45 seconds) usually means the whole provider is congested, so the next try goes to the other provider instead of another model from the same one. Each run reports the model used per call, tokens and fallbacks. A typical analysis is 7 calls, about 8,000 input and 2,800 output tokens, and 20 to 60 seconds. Re-running a stock whose evidence has not changed in the last 30 minutes returns the stored analysis with no model calls, so repeat visits don't use up the free-tier quota; any new feed item or news triggers a fresh run.
 - Override with `GROQ_MODEL`, `GEMINI_MODEL` and `GEMINI_JUDGE_MODEL` (set it empty to skip the lead judge model).
 - Backend: FastAPI, httpx, pandas and numpy. Frontend: plain HTML, CSS and JavaScript (no build step, no external scripts).
 
