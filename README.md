@@ -4,7 +4,7 @@ An autonomous AI research desk for Indian stocks that is **right, sourced and ha
 
 Three AI analysts (bull, bear, skeptic) research an NSE stock from live market data and news, then debate it. A judge agent weighs the debate. The desk turns the judge's weighed evidence into a testable probability of beating the NIFTY 50 over 4 weeks. Every claim cites a document and an exact passage, and claims that don't check out are thrown away. Rumours, coordinated hype and prompt injections are screened out before any model sees them. A paper portfolio sizes positions inside hard risk limits, and everything is explained in plain English or Hindi for a first-time investor.
 
-**Live demo:** https://signal-desk-381741146904.asia-south1.run.app (Google Cloud Run, Mumbai). State is held in memory, so the feed and forecasts reset when the service restarts. The live demo runs on Groq only, so every role uses `gpt-oss-120b` or `gpt-oss-20b`. Groq's free-tier limit on tokens per minute fits about one analysis a minute. A second analysis inside that minute may run on the smaller model or skip the rebuttals, and the run warnings say so.
+**Live demo:** https://signal-desk-381741146904.asia-south1.run.app (Google Cloud Run, Mumbai). State is held in memory, so the feed and forecasts reset when the service restarts. The live demo uses Groq plus the Vercel AI Gateway free tier in place of a direct Gemini key: Gemini 2.5 Flash takes the Gemini roles and GPT-5 leads the judge (see [Models and tools used](#models-and-tools-used)).
 
 > Education only, not investment advice. Paper trades only. No real money, no broker connection.
 
@@ -52,11 +52,11 @@ Requires Python 3.12 and [uv](https://docs.astral.sh/uv/) 0.13+.
 
 ```bash
 uv sync
-cp .env.example .env   # then put your GROQ_API_KEY and GEMINI_API_KEY in .env
+cp .env.example .env   # then add GROQ_API_KEY, plus GEMINI_API_KEY or AI_GATEWAY_API_KEY
 uv run --env-file .env uvicorn desk.main:app --reload
 ```
 
-Open http://127.0.0.1:8000. Optional overrides: `GROQ_MODEL` and `GEMINI_MODEL`. The defaults are in `desk/config.py`.
+Open http://127.0.0.1:8000. Optional overrides: `GROQ_MODEL`, `GEMINI_MODEL` and `AI_GATEWAY_MODEL`. The defaults are in `desk/config.py`.
 
 ## Test
 
@@ -98,7 +98,7 @@ gcloud run deploy signal-desk --source . --region asia-south1 --allow-unauthenti
   --set-secrets GROQ_API_KEY=groq-api-key:latest,GEMINI_API_KEY=gemini-api-key:latest
 ```
 
-`roles/run.builder` lets Cloud Build build the image; `secretAccessor` lets the service read the keys. `--max-instances 1` keeps the live feed and forecasts in one place during judging, because state is held in memory.
+To use the Vercel AI Gateway instead of a direct Gemini key, store `AI_GATEWAY_API_KEY` as a secret the same way and pass it in `--set-secrets` in place of `GEMINI_API_KEY`. `roles/run.builder` lets Cloud Build build the image; `secretAccessor` lets the service read the keys. `--max-instances 1` keeps the live feed and forecasts in one place during judging, because state is held in memory.
 
 ## Data sources
 
@@ -110,8 +110,9 @@ gcloud run deploy signal-desk --source . --region asia-south1 --allow-unauthenti
 - **Groq** (`openai/gpt-oss-120b`, low reasoning effort): bull and skeptic analysts and the bull rebuttal.
 - **Google Gemini** (`gemini-3.5-flash`, low thinking level, default temperature as Google recommends for Gemini 3+): bear analyst, bear rebuttal and plain-language explainer.
 - **Judge**: tries `gemini-4-hydrogen` first, capped at 40 seconds because it is often overloaded on the free tier, then falls back to `gemini-3.5-flash`. In side-by-side tests on identical claims its reasoning was more complete (it used the base rate and flagged undated figures).
+- **Vercel AI Gateway** (optional, `AI_GATEWAY_API_KEY`, low reasoning effort): takes the Gemini roles when there is no direct Gemini key. It uses `google/gemini-2.5-flash`, then `deepseek/deepseek-v3.1`, and the judge tries `openai/gpt-5` first. These models are on the gateway's free tier; Gemini 3+ models are not. Groq roles that hit Groq's per-minute token limit fall over to the gateway, so back-to-back analyses don't fail. Measured cost is about 2 US cents per analysis.
 - Fallback chain when a model is rate-limited or overloaded: `gpt-oss-120b`, then `gpt-oss-20b`, then the Gemini chain (`gemini-3.5-flash`, `gemini-3.8-flash`, `gemini-3.6-flash`), or the reverse order for Gemini roles. A rate limit with a short `retry-after` (20 seconds or less) is waited out once on the same model first, so the debate keeps both model families. A timeout (45 seconds) usually means the whole provider is congested, so the next try goes to the other provider instead of another model from the same one. Each run reports the model used per call, tokens and fallbacks. A typical analysis is 7 calls, about 8,000 input and 2,800 output tokens, and 20 to 60 seconds. Re-running a stock whose evidence has not changed in the last 30 minutes returns the stored analysis with no model calls, so repeat visits don't use up the free-tier quota; any new feed item or news triggers a fresh run.
-- Override with `GROQ_MODEL`, `GEMINI_MODEL` and `GEMINI_JUDGE_MODEL` (set it empty to skip the lead judge model).
+- Override with `GROQ_MODEL`, `GEMINI_MODEL`, `GEMINI_JUDGE_MODEL`, `AI_GATEWAY_MODEL` and `AI_GATEWAY_JUDGE_MODEL` (set a judge model empty to skip the lead judge model).
 - Backend: FastAPI, httpx, pandas and numpy. Frontend: plain HTML, CSS and JavaScript (no build step, no external scripts).
 
 ## AI coding assistant disclosure
