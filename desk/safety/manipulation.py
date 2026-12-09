@@ -103,8 +103,7 @@ def _same_source(a: Document, b: Document) -> bool:
 
 
 def _mentions_subject(doc: Document, names: list[str]) -> bool:
-    text = doc.text.lower()
-    return not names or any(n.lower() in text for n in names)
+    return not names or any(re.search(rf"\b{re.escape(n)}\b", doc.text, re.IGNORECASE) for n in names)
 
 
 def corroborating_sources(doc: Document, pool: list[Document], events: list[str], names: list[str]) -> list[str]:

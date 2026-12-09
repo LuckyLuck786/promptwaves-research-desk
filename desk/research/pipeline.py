@@ -6,6 +6,7 @@ import asyncio
 import hashlib
 import itertools
 import json
+import re
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
@@ -92,7 +93,7 @@ class Desk:
         """Screen copies so shared feed items are not mutated by one ticker's context."""
         feed_docs = [replace(d, flags=list(d.flags)) for d, _ in feed]
         pool = company + feed_docs
-        names = [stock.name, stock.symbol]
+        names = stock.names
         for d in company:
             screen(d, pool, names, stats.change_1d_pct)
         for d, (_, raw) in zip(feed_docs, feed):
@@ -163,6 +164,7 @@ class Desk:
         )
         rebuttals: list[Claim] = []
         for (role, opposing), reply in zip(jobs, replies):
+            opposed = {_words(c.claim) for c in opposing}
             if isinstance(reply, Exception):
                 warnings.append(f"{role.title} rebuttal failed: {reply}")
                 continue
@@ -172,6 +174,8 @@ class Desk:
             for raw in (data.get("rebuttals") or [])[: agents.MAX_REBUTTALS]:
                 r = verify(_claim(f"R{next(ids)}", role.name, raw, stance="rebuttal"), docs)
                 r.target_claim_id = raw.get("target_claim_id") if raw.get("target_claim_id") in targets else None
+                if r.verified and _words(r.claim) in opposed:
+                    r.verified, r.reason = False, "repeats an opposing claim instead of rebutting it"
                 rebuttals.append(r)
         return claims, rebuttals
 
@@ -225,6 +229,10 @@ class Desk:
 
         thesis, removed = enforce(str(judge.get("thesis", "")))
         what_changed, removed2 = enforce(str(judge.get("what_changed", "")))
+        if previous and not what_changed.strip():  # the judge skipped it; state the facts instead
+            what_changed = ("New since the last run: " + ("; ".join(change_notes[:-1]) or "no new feed items")
+                            + f". The forecast moved from {previous['forecast']['probability']:.0%} "
+                            f"to {forecast.probability:.0%}.")
         report = {
             "ticker": ticker, "symbol": stock.symbol, "name": stock.name, "sector": stock.sector,
             "generated_at": _now(), "price": _stats_dict(stats), "forecast": forecast.to_dict(),
@@ -296,6 +304,10 @@ def _fingerprint(pool: list[Document]) -> str:
 
 def _age_seconds(report: dict[str, Any]) -> float:
     return (datetime.now(timezone.utc) - datetime.fromisoformat(report["generated_at"])).total_seconds()
+
+
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"\w+", text.lower()))
 
 
 def _int(value: Any, default: int) -> int:

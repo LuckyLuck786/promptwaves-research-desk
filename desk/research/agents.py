@@ -107,9 +107,12 @@ def judge_prompt(stock: Stock, base_rate_text: str, claims: list[Claim], rebutta
         '{"thesis": "2-3 sentences", '
         '"factors": [{"claim_id": "C1", "direction": "up or down", "weight": 1, "why": "short reason"}], '
         '"key_risks": ["short risk"], '
-        '"what_changed": "1-2 sentences on how the new items changed or did not change the view, including any item kept out and why; empty string on a first run"}\n'
+        '"what_changed": "1-2 sentences on how the new items changed or did not change the view, including any item kept out and why; required whenever items are listed as new, empty string on a first run"}\n'
         "direction: up helps the stock beat the benchmark, down hurts it. weight 1 to 3; use 3 only for data or "
-        "official evidence with clear near-term impact. Pick 3 to 6 factors."
+        "official evidence with clear near-term impact. Pick 3 to 6 factors. A verified claim about a regulatory "
+        "action, investigation, legal case or rate decision affecting the company must be one of the factors. "
+        "The thesis weighs the evidence; it does not predict the outcome or give a probability, because the desk "
+        "computes that."
     )
     return system, user
 

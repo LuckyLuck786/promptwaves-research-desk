@@ -2,6 +2,7 @@ import pytest
 
 from desk.evidence.models import Document, Trust, Verdict
 from desk.evidence.sources import classify
+from desk.market.universe import get_stock
 from desk.safety.guardrails import enforce
 from desk.safety.injection import clean_text, hidden_content, scan
 from desk.safety.manipulation import claimed_move_contradiction, screen
@@ -164,3 +165,20 @@ def test_serious_allegations_from_one_outlet_are_held(text):
 def test_trusted_outlet_price_claim_contradicted_by_exchange_is_held():
     d = feed_doc("FD-11", "HDFC Bank shares plunge 25% after results", "Mint", "https://www.livemint.com/x")
     assert screen(d, [d], NAMES, day_change_pct=0.4).verdict == Verdict.HELD
+
+
+def test_two_outlets_using_different_company_names_corroborate_each_other():
+    names = get_stock("SUNPHARMA.NS").names
+    first = feed_doc("FD-12", "SEBI probing Sun Pharma over disclosure lapses, sources say", "Reuters",
+                     "https://www.reuters.com/a", "SUNPHARMA.NS")
+    second = feed_doc("FD-13", "Sun Pharmaceutical Industries is being investigated by the markets regulator",
+                      "The Economic Times", "https://economictimes.indiatimes.com/b", "SUNPHARMA.NS")
+    pool = [first, second]
+    assert [screen(d, pool, names).verdict for d in pool] == [Verdict.ACCEPTED, Verdict.ACCEPTED]
+
+
+def test_short_company_names_match_whole_words_only():
+    reliance = get_stock("RELIANCE.NS").names
+    april = feed_doc("FD-14", "Fraud probe into lender widens since April", "Reuters", "https://www.reuters.com/c", "RELIANCE.NS")
+    claim = feed_doc("FD-15", "RIL faces fraud probe at retail arm", "Mint", "https://www.livemint.com/d", "RELIANCE.NS")
+    assert screen(claim, [claim, april], reliance).verdict == Verdict.HELD

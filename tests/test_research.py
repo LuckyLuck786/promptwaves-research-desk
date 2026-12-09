@@ -1,3 +1,5 @@
+import asyncio
+
 import pandas as pd
 
 from desk.config import MAX_DRAWDOWN_LIMIT, MAX_POSITION_WEIGHT, MAX_SECTOR_WEIGHT, MIN_CASH_WEIGHT, PROBABILITY_CEILING
@@ -7,6 +9,8 @@ from desk.market.universe import WATCHLIST
 from desk.portfolio.risk import build_portfolio, max_drawdown
 from desk.research.citations import Claim, verify
 from desk.research.forecast import Factor, combine
+from desk.research.pipeline import Desk
+from tests.conftest import FakeLLM
 
 DOC = Document(id="PX-TEST", ticker="TEST.NS", title="t", kind="price_stats", source_name="data", url=None,
                published_at=None, trust=Trust.DATA,
@@ -135,3 +139,33 @@ def test_stitched_quote_passes_only_when_every_piece_is_verbatim():
     assert not claim("It returned 3.10%.", "20-day return +3.10% ... profit jumped 40% this quarter").verified
     # a number living only in a piece too short to check cannot support the claim
     assert not claim("Sales hit 99 crore and it returned 3.10%.", "Rs 99 ... 20-day return +3.10% versus NIFTY 50").verified
+
+
+# ---- debate hygiene and "what changed" ----------------------------------------
+class EchoingLLM(FakeLLM):
+    """Rebuttals repeat the claim they target, and the judge leaves "what changed" empty."""
+
+    async def json(self, role, prefer, system, user, lead_model=None):
+        data, usage = await super().json(role, prefer, system, user, lead_model)
+        if role.endswith("rebuttal"):
+            opponent = "bear" if role.startswith("bull") else "bull"
+            for r in data["rebuttals"]:
+                r["claim"] = f"{opponent} view based on recent prices."
+        if role == "judge":
+            data["what_changed"] = ""
+        return data, usage
+
+
+def test_rebuttal_that_repeats_the_opposing_claim_is_discarded(market):
+    report = asyncio.run(Desk(market, EchoingLLM()).analyze("HDFCBANK.NS"))
+    assert report["rebuttals"] and not any(r["verified"] for r in report["rebuttals"])
+    assert all("repeats an opposing claim" in r["reason"] for r in report["rebuttals"])
+
+
+def test_what_changed_is_filled_in_when_the_judge_leaves_it_empty(market):
+    desk = Desk(market, EchoingLLM())
+    asyncio.run(desk.analyze("HDFCBANK.NS"))
+    asyncio.run(desk.add_feed_item("Bank deposits rise in November", "", "Reuters", "https://www.reuters.com/x", "HDFCBANK.NS"))
+    second = asyncio.run(desk.analyze("HDFCBANK.NS"))
+    assert second["what_changed"].startswith("New since the last run: FD-1 (accepted)")
+    assert "The forecast moved from" in second["what_changed"]
