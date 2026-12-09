@@ -10,8 +10,14 @@ import numpy as np
 import pandas as pd
 
 from desk.config import (
-    BENCHMARK_TICKER, MAX_DRAWDOWN_LIMIT, MAX_POSITION_WEIGHT, MAX_SECTOR_WEIGHT, MIN_CASH_WEIGHT,
-    PAPER_CAPITAL_INR, TRADING_DAYS_PER_YEAR, VAR_CONFIDENCE,
+    BENCHMARK_TICKER,
+    MAX_DRAWDOWN_LIMIT,
+    MAX_POSITION_WEIGHT,
+    MAX_SECTOR_WEIGHT,
+    MIN_CASH_WEIGHT,
+    PAPER_CAPITAL_INR,
+    TRADING_DAYS_PER_YEAR,
+    VAR_CONFIDENCE,
 )
 from desk.market.stats import annualised_vol, beta
 from desk.market.universe import WATCHLIST

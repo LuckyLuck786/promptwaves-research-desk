@@ -12,7 +12,21 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest==9.2.0",
+    "pytest-cov==7.0.0",
+    "ruff==0.14.9",
 ]
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, bugbear, bandit security checks, pyupgrade, simplify, import order
+select = ["E", "F", "W", "B", "S", "UP", "SIM", "I"]
+ignore = ["E501"]  # long prompt strings read better unwrapped
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106"]  # asserts and fake keys are fine in tests
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

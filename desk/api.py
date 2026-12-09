@@ -12,8 +12,16 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
 
 from desk.config import (
-    BENCHMARK_TICKER, FEED_BODY_MAX, FEED_SOURCE_MAX, FEED_TITLE_MAX, FEED_URL_MAX, MAX_DRAWDOWN_LIMIT,
-    MAX_POSITION_WEIGHT, MAX_SECTOR_WEIGHT, MIN_CASH_WEIGHT, load_settings,
+    BENCHMARK_TICKER,
+    FEED_BODY_MAX,
+    FEED_SOURCE_MAX,
+    FEED_TITLE_MAX,
+    FEED_URL_MAX,
+    MAX_DRAWDOWN_LIMIT,
+    MAX_POSITION_WEIGHT,
+    MAX_SECTOR_WEIGHT,
+    MIN_CASH_WEIGHT,
+    load_settings,
 )
 from desk.market.prices import SOURCE_NAME, MarketDataError, YahooMarket
 from desk.market.stats import base_rate

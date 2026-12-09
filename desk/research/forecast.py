@@ -12,8 +12,12 @@ from dataclasses import asdict, dataclass
 from datetime import date, timedelta
 
 from desk.config import (
-    BENCHMARK_NAME, FORECAST_HORIZON_LABEL, LOGIT_STEP_PER_WEIGHT, MAX_TOTAL_LOGIT_SHIFT,
-    PROBABILITY_CEILING, PROBABILITY_FLOOR,
+    BENCHMARK_NAME,
+    FORECAST_HORIZON_LABEL,
+    LOGIT_STEP_PER_WEIGHT,
+    MAX_TOTAL_LOGIT_SHIFT,
+    PROBABILITY_CEILING,
+    PROBABILITY_FLOOR,
 )
 from desk.evidence.models import Trust
 
@@ -68,7 +72,7 @@ def combine(base_rate: float, factors: list[Factor]) -> float:
     total = sum(raw)
     scale = MAX_TOTAL_LOGIT_SHIFT / abs(total) if abs(total) > MAX_TOTAL_LOGIT_SHIFT else 1.0
     start = _logit(base_rate)
-    for f, r in zip(factors, raw):
+    for f, r in zip(factors, raw, strict=True):
         f.shift_pp = round((_sigmoid(start + r * scale) - base_rate) * 100, 1)
     p = _sigmoid(start + total * scale)
     return min(max(p, PROBABILITY_FLOOR), PROBABILITY_CEILING)

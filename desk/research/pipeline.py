@@ -8,7 +8,7 @@ import itertools
 import json
 import re
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from desk.config import BENCHMARK_NAME, BENCHMARK_TICKER, FEED_MAX_ITEMS, REUSE_UNCHANGED_SECONDS
@@ -35,7 +35,7 @@ class FeedFullError(RuntimeError):
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return datetime.now(UTC).isoformat(timespec="seconds")
 
 
 class Desk:
@@ -76,7 +76,7 @@ class Desk:
             return_exceptions=True,
         )
         warnings = [f"{label} unavailable: {type(r).__name__}: {r}"
-                    for label, r in zip(("Company profile", "Quarterly results", "News"), fetched)
+                    for label, r in zip(("Company profile", "Quarterly results", "News"), fetched, strict=True)
                     if isinstance(r, Exception)]
         info, income, news = (None if isinstance(r, Exception) else r for r in fetched)
         docs = [price_document(stock, stats)]
@@ -96,7 +96,7 @@ class Desk:
         names = stock.names
         for d in company:
             screen(d, pool, names, stats.change_1d_pct)
-        for d, (_, raw) in zip(feed_docs, feed):
+        for d, (_, raw) in zip(feed_docs, feed, strict=True):
             market_wide = d.ticker == MARKET_WIDE
             screen(d, pool, [] if market_wide else names, None if market_wide else stats.change_1d_pct, raw_text=raw)
         return pool
@@ -143,7 +143,7 @@ class Desk:
             return_exceptions=True,
         )
         claims: list[Claim] = []
-        for role, reply in zip(agents.DEBATERS, replies):
+        for role, reply in zip(agents.DEBATERS, replies, strict=True):
             if isinstance(reply, Exception):
                 warnings.append(f"{role.title} failed: {reply}")
                 continue
@@ -163,7 +163,7 @@ class Desk:
             return_exceptions=True,
         )
         rebuttals: list[Claim] = []
-        for (role, opposing), reply in zip(jobs, replies):
+        for (role, opposing), reply in zip(jobs, replies, strict=True):
             opposed = {_words(c.claim) for c in opposing}
             if isinstance(reply, Exception):
                 warnings.append(f"{role.title} rebuttal failed: {reply}")
@@ -304,7 +304,7 @@ def _fingerprint(pool: list[Document]) -> str:
 
 
 def _age_seconds(report: dict[str, Any]) -> float:
-    return (datetime.now(timezone.utc) - datetime.fromisoformat(report["generated_at"])).total_seconds()
+    return (datetime.now(UTC) - datetime.fromisoformat(report["generated_at"])).total_seconds()
 
 
 def _weigh_live_items(factors: dict[str, Factor], claims: dict[str, Claim], docs: dict[str, Document],
