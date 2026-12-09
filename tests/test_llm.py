@@ -86,6 +86,16 @@ def test_gemini_daily_limit_puts_the_model_to_rest_for_later_calls():
     assert second.skipped == ["gm resting after a recent limit"]
 
 
+def test_gemini_out_of_prepaid_credit_rests_and_groq_answers():
+    unpaid = httpx.Response(402, json={"error": {"message": "Your prepayment credits are depleted."}})
+    r, calls = router({"gm": [unpaid], "gq": [httpx.Response(200, json=OK_GROQ)]})
+    _, first = run(r, GEMINI)
+    _, second = run(r, GEMINI)
+    assert first.provider == second.provider == GROQ
+    assert "gm out of prepaid credit (HTTP 402)" in first.skipped
+    assert [m for m, _ in calls].count("gm") == 1  # not retried on the second call
+
+
 def test_short_gemini_retry_delay_in_the_body_is_waited_out():
     limited = httpx.Response(429, json={"error": {"details": [{"retryDelay": "0s"}]}})
     r, calls = router({"gm": [limited, httpx.Response(200, json=OK_GEMINI)]})

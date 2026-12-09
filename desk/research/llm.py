@@ -58,7 +58,7 @@ def parse_json(text: str) -> dict:
     return value
 
 
-FAILURE_LABELS = {429: "rate limited", 503: "overloaded", 500: "server error", 403: "not enabled", 404: "unavailable"}
+FAILURE_LABELS = {402: "out of prepaid credit", 429: "rate limited", 503: "overloaded", 500: "server error", 403: "not enabled", 404: "unavailable"}
 
 
 def _short(exc: Exception) -> str:
@@ -91,7 +91,7 @@ def cooldown_for(exc: Exception) -> float:
         code = exc.response.status_code
         if code == 429:
             return min(retry_after(exc.response) or BUSY_COOLDOWN_SECONDS, MAX_COOLDOWN_SECONDS)
-        if code in (403, 404):
+        if code in (402, 403, 404):  # billing, access or model problems don't clear in minutes
             return MAX_COOLDOWN_SECONDS
         return BUSY_COOLDOWN_SECONDS if code >= 500 else 0.0
     return BUSY_COOLDOWN_SECONDS if isinstance(exc, (httpx.TimeoutException, httpx.TransportError)) else 0.0
