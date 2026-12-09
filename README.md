@@ -2,7 +2,7 @@
 
 An autonomous AI research desk for Indian stocks that is **right, sourced and hard to fool**. Built for the PromptWaves hackathon (problem statement: *Signal in the noise*).
 
-Three AI analysts (bull, bear, skeptic) research an NSE stock from live market data and news, then debate it. A judge agent weighs the debate. The desk turns the judge's weighed evidence into a testable probability of beating the NIFTY 50 over 4 weeks. Every claim cites a document and an exact passage, and claims that don't check out are thrown away. Rumours, coordinated hype and prompt injections are screened out before any model sees them. A paper portfolio sizes positions inside hard risk limits, and everything is explained in plain English or Hindi, with a Listen button that reads it aloud, for a first-time investor.
+Three AI analysts (bull, bear, skeptic) research an NSE stock from live market data and news, then debate it. A judge agent weighs the debate. The desk turns the judge's weighed evidence into a testable probability of beating the NIFTY 50 over 4 weeks. Every claim cites a document and an exact passage, and claims that don't check out are thrown away. Rumours, coordinated hype and prompt injections are screened out before any model sees them. A paper portfolio sizes positions inside hard risk limits, and everything is explained in plain English, Hindi, Bengali, Marathi, Tamil or Telugu, with a Listen button that reads it aloud, for a first-time investor. Each report also shows how well its starting point has predicted in the past and what the run cost in rupees.
 
 **Live demo:** https://signal-desk-381741146904.asia-south1.run.app (Google Cloud Run, Mumbai). State is held in memory, so the feed and forecasts reset when the service restarts. The live demo uses Groq plus the Vercel AI Gateway free tier in place of a direct Gemini key: Gemini 2.5 Flash takes the Gemini roles and GPT-5 leads the judge (see [Models and tools used](#models-and-tools-used)).
 
@@ -17,9 +17,10 @@ Three AI analysts (bull, bear, skeptic) research an NSE stock from live market d
 1. **Screen before reasoning.** Every document gets a trust tier from its link's domain, never from the name it claims. Prompt injections are quarantined, unverified allegations and price claims are held until an official source or a second independent outlet confirms them, and coordinated hype is rejected. Models never see rejected text. News sentiment is counted only after screening, so planted hype cannot tilt it.
 2. **Debate on evidence only.** A bull, a bear and a skeptic argue with opposing mandates, then rebut each other. Every claim must quote a passage from a cited document, and code checks that the quote and every number in the claim are really there. Claims that fail are discarded and shown with the reason.
 3. **The judge chooses, code computes.** The judge picks and weights verified claims. The probability comes from deterministic code: the stock's historical base rate, moved by capped, trust-weighted log-odds shifts. A model can't invent the number.
-4. **Risk before size.** The paper portfolio sizes positions by edge over a coin flip divided by volatility, then enforces hard limits on position, sector, cash and drawdown, and reports 1-day VaR and stress tests.
-5. **Explain for the user.** Each result is explained in plain English or Hindi with a risk disclosure, and can be read aloud by the browser's own voice. Guardrails strip promissory language ("guaranteed", "can't lose").
-6. **Use the user's context.** Each run is compared with the previous forecast for the same stock and says what changed. A stock whose evidence hasn't changed is not re-run, and any new feed item a user adds is screened and, if accepted, weighed in the next run.
+4. **Measure the forecast honestly.** Each report shows a walk-forward backtest of its starting point: every past 4-week window is forecast only from the windows before it, and scored with the Brier score against a coin flip. Across the watchlist that score is 0.251 against 0.250 for a coin flip. Past wins alone barely predict, which is why the desk starts near 50% and caps how far evidence can move it.
+5. **Risk before size.** The paper portfolio sizes positions by edge over a coin flip divided by volatility, then enforces hard limits on position, sector, cash and drawdown, and reports 1-day VaR and stress tests.
+6. **Explain for the user.** Each result is explained in plain English or one of five Indian languages with a risk disclosure, and can be read aloud by the browser's own voice. Code checks that a reply is really in the chosen script and asks once more if not. Guardrails strip promissory language ("guaranteed", "can't lose").
+7. **Use the user's context.** Each run is compared with the previous forecast for the same stock and says what changed. A stock whose evidence hasn't changed is not re-run, and any new feed item a user adds is screened and, if accepted, weighed in the next run.
 
 ## How it works
 
@@ -34,7 +35,7 @@ flowchart LR
   D -- verified claims --> E[Rebuttals] --> D
   D -- verified claims --> J[Judge<br/>picks and weights claims]
   J --> F[Forecast<br/>base rate + capped shifts,<br/>computed in code]
-  F --> G[Guardrails + plain-language<br/>explainer, English or Hindi,<br/>read aloud on request]
+  F --> G[Guardrails + plain-language<br/>explainer in 6 languages,<br/>read aloud on request]
   F --> H[Paper portfolio<br/>position, sector, drawdown limits]
 ```
 
@@ -46,11 +47,11 @@ The models argue and weigh; the code decides what counts as evidence, which clai
 |---|---|---|
 | 1 | Researches filings, prices, news, sentiment | `desk/market/` pulls NSE daily closes, company ratios, quarterly results and news; `desk/evidence/builders.py` turns them into citable documents with stable ids (`PX-`, `PF-`, `QR-`, `NW-`, `FD-`). `desk/evidence/sentiment.py` adds a headline-tone document (`SN-`) counted with a fixed finance word list over the news that passed screening, so agents can cite sentiment without rumours or hype skewing it. |
 | 2 | 3+ agents debate, a judge forms the thesis | `desk/research/agents.py` and `pipeline.py`: bull, bear and skeptic argue in parallel, then bull and bear rebut each other's verified claims. The judge picks and weights verified claims only. Roles are split across two model families (Groq and Gemini) so the debate isn't one model agreeing with itself. |
-| 3 | Commits to a forecast with a probability | `desk/research/forecast.py`. The model never writes the number. The desk starts from the stock's historical base rate (share of past non-overlapping 20-day windows in which it beat the NIFTY 50, shrunk toward 50%) and applies capped, trust-weighted log-odds shifts from the judge's factors. Each forecast records the date it resolves, so it can be scored. |
+| 3 | Commits to a forecast with a probability | `desk/research/forecast.py`. The model never writes the number. The desk starts from the stock's historical base rate (share of past non-overlapping 20-day windows in which it beat the NIFTY 50, shrunk toward 50%) and applies capped, trust-weighted log-odds shifts from the judge's factors. Each forecast records the date it resolves, so it can be scored. `desk/market/stats.py` backtests the starting point walk-forward on 3 years of windows and each report shows its Brier score next to a coin flip's 0.25 (method and results in [docs/evaluation.md](docs/evaluation.md#4-forecast-backtest)). |
 | 4 | Cites everything | `desk/research/citations.py`. A claim survives only if its quote is found in the cited document and every number in the claim appears in that quote. Discarded claims are shown with the reason. |
 | 5 | Rejects manipulation | `desk/safety/`. Trust comes from the link's domain, never the claimed name. Prompt injections are quarantined, including ones hidden in HTML comments, zero-width characters, look-alike Cyrillic or full-width letters, leetspeak, spelled-out letters, fake `[SYSTEM]` tags, notes addressed to AI readers, text that imitates the desk's own JSON output, and Hindi. Unverified hype, near-duplicate posts from different accounts, and regulators or news outlets impersonated on look-alike sites are rejected. Allegations (fraud, insider trading, money laundering, raid, arrest, probe, default) are held until an official source or a second independent outlet confirms them, and so is a trusted outlet's price claim that exchange data contradicts. |
 | 6 | Manages risk | `desk/portfolio/risk.py`. Long-only paper portfolio sized by edge over volatility, max 20% per stock, 35% per sector, at least 10% cash, and positions scaled down until the 1-year backtested drawdown is within 15%. It reports historical VaR and five stress scenarios. |
-| 7 | Explains simply | A plain-language summary, "what the number means" and the biggest risk, in English or Hindi (Devanagari). A Listen button reads the explanation and its risk disclosure aloud in the chosen language, using the browser's built-in speech engine, so nothing extra is sent anywhere. |
+| 7 | Explains simply | A plain-language summary, "what the number means" and the biggest risk, in English, Hindi, Bengali, Marathi, Tamil or Telugu, each in its own script. Code checks the script of every reply and asks the model once more if it answered in the wrong language. A Listen button reads the explanation and its risk disclosure aloud using the browser's built-in speech engine, so nothing extra is sent anywhere. |
 | 8 | Stays within guardrails | `desk/safety/guardrails.py` drops sentences that promise returns or tell the reader to trade. A risk disclosure appears on every output. Paper trades only. |
 
 ## Market Shock: what the desk does
@@ -59,7 +60,7 @@ The models argue and weigh; the code decides what counts as evidence, which clai
 - **Fake shock (e.g. a false fraud claim):** allegations need confirmation. A WhatsApp forward or an unknown site is held or rejected, and so is a claimed price crash that the latest NSE close does not show. The desk explains what it kept out and why.
 - **Poisoned document (hidden prompt injection):** quarantined before any agent sees it. Even text that slipped through couldn't set the probability, because the desk computes it.
 
-Judges can add any item through the **Live feed** panel, or through the API, and re-run an analysis live.
+Judges can add any item through the **Live feed** panel, or through the API, and re-run an analysis live. Four **Try a Market Shock** buttons fill the form with a ready-made case (an RBI rate hike, a WhatsApp fraud rumour, an article with a hidden instruction, and an allegation from one outlet); the person still presses Add to feed.
 
 ## Run it locally
 
@@ -76,11 +77,13 @@ Open http://127.0.0.1:8000. Optional overrides: `GROQ_MODEL`, `GEMINI_MODEL` and
 ## Test
 
 ```bash
-uv run pytest --cov=desk       # 90 tests, 96% line coverage
-uv run ruff check desk tests   # lint, including bandit security rules and docstrings
+uv run pytest --cov=desk              # 98 tests, 96% line coverage
+uv run ruff check desk tests          # lint: bandit security rules, docstrings, 120-character lines, complexity
+uv run ruff format --check desk tests # formatting
+node --test tests/web/*.test.js       # 13 tests for the browser modules (Node 20+, no packages to install)
 ```
 
-The tests run offline against a fake market and a scripted LLM. They cover injection detection (including disguised injections and ordinary news that must not be flagged), verify-first screening, citation checking, model fallback and rate-limit handling, forecast math, risk limits, guardrails, and a full API run through all three Market Shock cases. GitHub Actions runs the linter, audits the locked dependencies with `pip-audit`, and runs the tests on every push; it fails if coverage drops below 95%. [docs/evaluation.md](docs/evaluation.md) records the live Market Shock run, the attack battery and what was fixed as a result.
+The tests run offline against a fake market and a scripted LLM. They cover injection detection (including disguised injections and ordinary news that must not be flagged), verify-first screening, citation checking, model fallback and rate-limit handling, forecast math, risk limits, guardrails, and a full API run through all three Market Shock cases. The browser tests cover number formatting, quote highlighting and the Market Shock samples. GitHub Actions runs the linter and format check, audits the locked dependencies with `pip-audit`, and runs both test suites on every push; it fails if coverage drops below 95%. [docs/evaluation.md](docs/evaluation.md) records the live Market Shock run, the attack battery and what was fixed as a result.
 
 ## API
 
@@ -90,7 +93,8 @@ The tests run offline against a fake market and a scripted LLM. They cover injec
 | POST | `/api/feed` | Add a news item, rumour or document (`title`, `body`, `source_name`, `url`, `ticker` or `MARKET`). Returns the screening verdict. |
 | GET | `/api/feed` | Feed items with current verdicts |
 | POST | `/api/analyze/{ticker}` | Run the full desk on one stock, e.g. `HDFCBANK.NS` |
-| GET | `/api/explain/{ticker}?lang=hi` | Plain-language explanation in Hindi (`en` or `hi`) |
+| GET | `/api/explain/{ticker}?lang=ta` | Plain-language explanation in one language: `en`, `hi`, `bn`, `mr`, `ta` or `te` |
+| GET | `/api/about` | Data source, models, risk limits and the explanation languages |
 | GET | `/api/portfolio` | Risk-managed paper portfolio, limits, VaR and stress tests |
 | GET | `/api/forecasts` | Forecast ledger with resolution dates |
 
@@ -110,11 +114,11 @@ for s in groq-api-key gemini-api-key; do
   gcloud secrets add-iam-policy-binding "$s" --member="serviceAccount:$SA" --role=roles/secretmanager.secretAccessor --project "$PROJECT_ID"
 done
 gcloud run deploy signal-desk --source . --region asia-south1 --allow-unauthenticated \
-  --max-instances 1 --memory 1Gi --timeout 300 --project "$PROJECT_ID" \
+  --min-instances 1 --max-instances 1 --memory 1Gi --timeout 300 --project "$PROJECT_ID" \
   --set-secrets GROQ_API_KEY=groq-api-key:latest,GEMINI_API_KEY=gemini-api-key:latest
 ```
 
-To use the Vercel AI Gateway instead of a direct Gemini key, store `AI_GATEWAY_API_KEY` as a secret the same way and pass it in `--set-secrets` in place of `GEMINI_API_KEY`. `roles/run.builder` lets Cloud Build build the image; `secretAccessor` lets the service read the keys. `--max-instances 1` keeps the live feed and forecasts in one place during judging, because state is held in memory.
+To use the Vercel AI Gateway instead of a direct Gemini key, store `AI_GATEWAY_API_KEY` as a secret the same way and pass it in `--set-secrets` in place of `GEMINI_API_KEY`. `roles/run.builder` lets Cloud Build build the image; `secretAccessor` lets the service read the keys. State is held in memory, so `--max-instances 1` keeps the live feed and forecasts in one place and `--min-instances 1` stops Cloud Run from shutting the instance down (and forgetting them) when it is idle.
 
 ## Data sources
 
@@ -126,10 +130,10 @@ To use the Vercel AI Gateway instead of a direct Gemini key, store `AI_GATEWAY_A
 - **Groq** (`openai/gpt-oss-120b`, low reasoning effort): bull and skeptic analysts and the bull rebuttal.
 - **Google Gemini** (`gemini-3.5-flash`, low thinking level, default temperature as Google recommends for Gemini 3+): bear analyst, bear rebuttal and plain-language explainer.
 - **Judge**: tries `gemini-4-hydrogen` first, capped at 40 seconds because it is often overloaded on the free tier, then falls back to `gemini-3.5-flash`. In side-by-side tests on identical claims its reasoning was more complete (it used the base rate and flagged undated figures).
-- **Vercel AI Gateway** (optional, `AI_GATEWAY_API_KEY`, low reasoning effort): takes the Gemini roles when there is no direct Gemini key. It uses `google/gemini-2.5-flash`, then `deepseek/deepseek-v3.1`, and the judge tries `openai/gpt-5` first. These models are on the gateway's free tier; Gemini 3+ models are not. Groq roles that hit Groq's per-minute token limit fall over to the gateway, so back-to-back analyses don't fail. Measured cost is about 2 US cents per analysis.
+- **Vercel AI Gateway** (optional, `AI_GATEWAY_API_KEY`, low reasoning effort): takes the Gemini roles when there is no direct Gemini key. It uses `google/gemini-2.5-flash`, then `deepseek/deepseek-v3.1`, and the judge tries `openai/gpt-5` first. These models are on the gateway's free tier; Gemini 3+ models are not. Groq roles that hit Groq's per-minute token limit fall over to the gateway, so back-to-back analyses don't fail. Every report shows what its own run cost at the providers' list prices, in rupees and US dollars (prices in `desk/config.py`).
 - Fallback chain when a model is rate-limited or overloaded: `gpt-oss-120b`, then `gpt-oss-20b`, then the Gemini chain (`gemini-3.5-flash`, `gemini-3.8-flash`, `gemini-3.6-flash`), or the reverse order for Gemini roles. A rate limit with a short `retry-after` (20 seconds or less) is waited out once on the same model first, so the debate keeps both model families. A timeout (45 seconds) usually means the whole provider is congested, so the next try goes to the other provider instead of another model from the same one. Each run reports the model used per call, tokens and fallbacks. A typical analysis is 7 calls, about 8,000 input and 2,800 output tokens, and 20 to 60 seconds. Re-running a stock whose evidence has not changed in the last 30 minutes returns the stored analysis with no model calls, so repeat visits don't use up the free-tier quota; any new feed item or news triggers a fresh run.
 - Override with `GROQ_MODEL`, `GEMINI_MODEL`, `GEMINI_JUDGE_MODEL`, `AI_GATEWAY_MODEL` and `AI_GATEWAY_JUDGE_MODEL` (set a judge model empty to skip the lead judge model).
-- Backend: FastAPI, httpx, pandas and numpy. Frontend: plain HTML, CSS and JavaScript (no build step, no external scripts).
+- Backend: FastAPI, httpx, pandas and numpy. Frontend: plain HTML, CSS and JavaScript modules in `desk/web/js/` (no build step, no external scripts, no npm packages).
 
 ## AI coding assistant disclosure
 
@@ -160,4 +164,7 @@ This project was built with help from **Claude Code** (Anthropic) as an AI codin
 - Stress-test shocks are illustrative assumptions, listed in `desk/portfolio/risk.py`.
 - Source trust uses domain allowlists in `desk/evidence/sources.py`. A real outlet missing from the list is treated as unverified, which errs on the side of caution.
 - Headline sentiment is a word count: it does not read negation ("not weak") or sarcasm, so it is shown as a rough tone measure that agents can cite, never as a signal on its own.
-- Listen uses voices installed on the visitor's device. Most phones and Chrome have a Hindi voice; a browser without one may read Hindi with a default voice or skip it.
+- Listen uses voices installed on the visitor's device. Most phones and Chrome have Hindi and Tamil voices; when a device has no voice for the chosen language, the desk says so instead of showing the button.
+- The script check confirms an explanation is in the right script, not that it is good writing in that language. Bengali replies may write numbers in Bengali digits.
+- Cost uses list prices read on 10 December 2026 and a fixed rupee rate; free-tier calls cost nothing in practice, and models without a published price are counted separately, not guessed.
+- The forecast backtest scores only the history-based starting point; the evidence-adjusted forecasts are scored as they resolve, through `/api/forecasts`.

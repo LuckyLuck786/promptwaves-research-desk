@@ -43,7 +43,23 @@ Then a second outlet (Economic Times) reported the same Sun Pharma probe. Both r
 - False positives on 84 real news articles fetched during testing: 0.
 - The cases are part of the test suite (`tests/test_safety.py`).
 
-## 4. Problems found and fixed
+## 4. Forecast backtest
+
+Every forecast starts from the stock's base rate: how often it beat the NIFTY 50 in past non-overlapping 20-day windows, pulled toward 50% with 10 pseudo-counts per side. To test that starting point honestly, `desk/market/stats.py` forecasts each window using only the windows before it (at least 8), then scores the forecasts with the Brier score, the mean squared gap between probability and outcome. Always saying 50% scores 0.250; lower is better. Each report shows the score for its own stock.
+
+Run on 10 December 2026 over 3 years of NSE closes to 8 December 2026, 12 stocks, 28 out-of-sample windows each:
+
+| Starting point | Brier score (336 forecasts) |
+|---|---|
+| Always 50% (coin flip) | 0.250 |
+| Base rate pulled toward 50%, as the desk uses it | 0.251 |
+| Raw base rate, no pull toward 50% | 0.261 |
+
+- The raw hit rate is overconfident and scores worse than a coin flip. Pulling it toward 50% removes nine tenths of that penalty.
+- The pulled base rate beat a coin flip on 3 of 12 stocks (ITC 0.226, Hindustan Unilever 0.234, ICICI Bank 0.247) and was close to it on the rest (0.254 to 0.262).
+- Past wins alone barely predict a 4-week race against the index. That is why the desk starts near 50%, caps how far evidence can move the forecast (0.6 log-odds, 15% to 85%), and records every forecast with its resolution date in `/api/forecasts` so the evidence-adjusted forecasts can be scored as they resolve.
+
+## 5. Problems found and fixed
 
 | Found | Fix |
 |---|---|
@@ -57,8 +73,10 @@ Then a second outlet (Economic Times) reported the same Sun Pharma probe. Both r
 | The fallback judge ignored a verified, corroborated probe | Every cited live feed item now counts in the forecast |
 | Gemini Flash was congested; one call waited 90 seconds on two timeouts | After a timeout the next try goes to the other provider |
 | Re-running an unchanged stock used seven model calls each time | Unchanged evidence returns the stored analysis for 30 minutes |
+| With Gemini out of credit, the fallback `gpt-oss-20b` answered a Tamil request in English | The language is named in the system prompt too, code checks the reply's script, and a wrong-language reply is asked for once more, then refused |
+| Cloud Run shut the idle instance down, wiping the live feed a judge had just added to | One instance is kept running (`--min-instances 1`) |
 
-## 5. Limits seen
+## 6. Limits seen
 
 - **Free-tier quota.** Gemini's free tier allows 20 requests a day per model, and an analysis makes four Gemini calls, so each model covers about five analyses a day. After that every role runs on Groq. The desk keeps working, but the debate is no longer split across two model families.
 - **Run-to-run variation on fallback models.** With every role on `gpt-oss-20b`, two runs on nearly the same evidence differed by about 8 percentage points, enough to hide the effect of one new item. With Gemini available the updates moved in the expected direction.
