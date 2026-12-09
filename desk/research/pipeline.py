@@ -132,7 +132,7 @@ class Desk:
     # ---- analysis ----------------------------------------------------------
     def _require_llm(self) -> LLMRouter:
         if self.llm is None:
-            raise LLMError("No LLM configured. Set GROQ_API_KEY and/or GEMINI_API_KEY.")
+            raise LLMError("No LLM configured. Set GROQ_API_KEY, GEMINI_API_KEY and/or AI_GATEWAY_API_KEY.")
         return self.llm
 
     async def _debate(self, llm: LLMRouter, stock: Stock, evidence: str, docs: dict[str, Document],

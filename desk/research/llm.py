@@ -16,13 +16,14 @@ from dataclasses import asdict, dataclass, field
 import httpx
 
 from desk.config import (
-    BUSY_COOLDOWN_SECONDS, GEMINI_FALLBACK_MODELS, GEMINI_GENERATE_URL, GROQ_CHAT_URL, GROQ_FALLBACK_MODELS,
+    AI_GATEWAY_CHAT_URL, BUSY_COOLDOWN_SECONDS, GATEWAY_FALLBACK_MODELS, GEMINI_FALLBACK_MODELS, GEMINI_GENERATE_URL, GROQ_CHAT_URL, GROQ_FALLBACK_MODELS,
     LEAD_MODEL_TIMEOUT_SECONDS, LLM_TEMPERATURE, LLM_TIMEOUT_SECONDS, MAX_COOLDOWN_SECONDS, RETRY_AFTER_MAX_SECONDS,
     Settings,
 )
 
 GROQ = "groq"
 GEMINI = "gemini"
+GATEWAY = "vercel"
 GPT_OSS_PREFIX = "openai/gpt-oss"
 JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
 log = logging.getLogger(__name__)
@@ -107,17 +108,31 @@ class LLMRouter:
 
     @property
     def providers(self) -> list[str]:
-        return [p for p, key in ((GROQ, self._s.groq_api_key), (GEMINI, self._s.gemini_api_key)) if key]
+        keys = ((GROQ, self._s.groq_api_key), (GEMINI, self._s.gemini_api_key), (GATEWAY, self._s.gateway_api_key))
+        return [p for p, key in keys if key]
 
     def models(self, provider: str) -> list[str]:
         """Primary model first, then fallbacks. Each model has its own rate limit and capacity."""
-        primary, extra = ((self._s.groq_model, GROQ_FALLBACK_MODELS) if provider == GROQ
-                          else (self._s.gemini_model, GEMINI_FALLBACK_MODELS))
+        primary, extra = {
+            GROQ: (self._s.groq_model, GROQ_FALLBACK_MODELS),
+            GEMINI: (self._s.gemini_model, GEMINI_FALLBACK_MODELS),
+            GATEWAY: (self._s.gateway_model, GATEWAY_FALLBACK_MODELS),
+        }[provider]
         return [primary] + [m for m in extra if m != primary]
+
+    def _stand_in(self, prefer: str) -> str:
+        """The gateway takes the Gemini roles when there is no direct Gemini key."""
+        if prefer == GEMINI and GEMINI not in self.providers and GATEWAY in self.providers:
+            return GATEWAY
+        return prefer
 
     @property
     def judge_model(self) -> str | None:
-        return self._s.judge_model if GEMINI in self.providers and self._s.judge_model else None
+        if GEMINI in self.providers:
+            return self._s.judge_model or None
+        if GATEWAY in self.providers:
+            return self._s.gateway_judge_model or None
+        return None
 
     def describe(self) -> dict[str, str]:
         models = {p: " > ".join(self.models(p)) for p in self.providers}
@@ -128,6 +143,7 @@ class LLMRouter:
     async def json(self, role: str, prefer: str, system: str, user: str,
                    lead_model: str | None = None) -> tuple[dict, Usage]:
         """Try `lead_model` (time-capped), then the preferred provider's models, then the other provider's."""
+        prefer = self._stand_in(prefer)
         order = [prefer] if prefer in self.providers else []
         order += [p for p in self.providers if p not in order]
         attempts = [(p, m) for p in order for m in self.models(p)]
@@ -170,7 +186,7 @@ class LLMRouter:
 
     async def _call(self, provider: str, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
         """One model call. A rate limit with a short retry-after is waited out once rather than failing over."""
-        call = self._groq if provider == GROQ else self._gemini
+        call = {GROQ: self._groq, GEMINI: self._gemini, GATEWAY: self._gateway}[provider]
         try:
             return await call(model, system, user, timeout)
         except httpx.HTTPStatusError as exc:
@@ -182,12 +198,23 @@ class LLMRouter:
 
     async def _groq(self, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
         extra = {"reasoning_effort": "low", "include_reasoning": False} if model.startswith(GPT_OSS_PREFIX) else {}
+        return await self._chat(GROQ_CHAT_URL, self._s.groq_api_key, model, system, user, timeout,
+                                {"temperature": LLM_TEMPERATURE, **extra})
+
+    async def _gateway(self, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
+        # Low reasoning effort keeps Gemini 2.5 Flash from running out of tokens mid-JSON.
+        # No temperature: reasoning models such as GPT-5 only accept the default.
+        return await self._chat(AI_GATEWAY_CHAT_URL, self._s.gateway_api_key, model, system, user, timeout,
+                                {"reasoning_effort": "low"})
+
+    async def _chat(self, url: str, key: str, model: str, system: str, user: str, timeout: float,
+                    extra: dict) -> tuple[str, int, int]:
+        """One OpenAI-compatible chat completion in JSON mode."""
         resp = await self._client.post(
-            GROQ_CHAT_URL,
-            headers={"Authorization": f"Bearer {self._s.groq_api_key}"},
+            url,
+            headers={"Authorization": f"Bearer {key}"},
             json={
                 "model": model,
-                "temperature": LLM_TEMPERATURE,
                 "response_format": {"type": "json_object"},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                 **extra,

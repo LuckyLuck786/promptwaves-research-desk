@@ -16,6 +16,12 @@ GEMINI_FALLBACK_MODELS = ("gemini-3.8-flash", "gemini-3.6-flash")
 # The judge does the hardest reasoning, so it tries the strongest free model first.
 # It is often overloaded, so it gets a short time cap before falling back.
 DEFAULT_JUDGE_MODEL = "gemini-4-hydrogen"
+# Vercel AI Gateway (OpenAI-compatible). It stands in for Gemini when there is no direct Gemini key.
+# These models are on its free tier; Gemini 3+ models are not.
+AI_GATEWAY_CHAT_URL = "https://ai-gateway.vercel.sh/v1/chat/completions"
+DEFAULT_GATEWAY_MODEL = "google/gemini-2.5-flash"
+GATEWAY_FALLBACK_MODELS = ("deepseek/deepseek-v3.1",)
+DEFAULT_GATEWAY_JUDGE_MODEL = "openai/gpt-5"
 LEAD_MODEL_TIMEOUT_SECONDS = 40.0
 LLM_TIMEOUT_SECONDS = 45.0  # a healthy call takes 2 to 15 seconds; fail over instead of hanging
 RETRY_AFTER_MAX_SECONDS = 20.0  # wait this long at most for a rate limit to reset before falling back
@@ -64,18 +70,25 @@ class Settings:
     groq_model: str
     gemini_model: str
     judge_model: str
+    gateway_api_key: str = ""
+    gateway_model: str = DEFAULT_GATEWAY_MODEL
+    gateway_judge_model: str = DEFAULT_GATEWAY_JUDGE_MODEL
 
 
 def load_settings() -> Settings:
     """Read keys from the environment. Fails loudly if no provider is configured."""
     groq_key = os.environ.get("GROQ_API_KEY", "").strip()
     gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not groq_key and not gemini_key:
-        raise RuntimeError("Set GROQ_API_KEY and/or GEMINI_API_KEY (see .env.example).")
+    gateway_key = os.environ.get("AI_GATEWAY_API_KEY", "").strip()
+    if not (groq_key or gemini_key or gateway_key):
+        raise RuntimeError("Set GROQ_API_KEY, GEMINI_API_KEY and/or AI_GATEWAY_API_KEY (see .env.example).")
     return Settings(
         groq_api_key=groq_key,
         gemini_api_key=gemini_key,
         groq_model=os.environ.get("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip(),
         gemini_model=os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip(),
         judge_model=os.environ.get("GEMINI_JUDGE_MODEL", DEFAULT_JUDGE_MODEL).strip(),
+        gateway_api_key=gateway_key,
+        gateway_model=os.environ.get("AI_GATEWAY_MODEL", DEFAULT_GATEWAY_MODEL).strip(),
+        gateway_judge_model=os.environ.get("AI_GATEWAY_JUDGE_MODEL", DEFAULT_GATEWAY_JUDGE_MODEL).strip(),
     )

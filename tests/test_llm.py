@@ -5,14 +5,18 @@ import httpx
 import pytest
 
 from desk.config import Settings
-from desk.research.llm import GEMINI, GROQ, LLMError, LLMRouter
+from desk.research.llm import GATEWAY, GEMINI, GROQ, LLMError, LLMRouter
 
 SETTINGS = Settings(groq_api_key="g", gemini_api_key="m", groq_model="gq", gemini_model="gm", judge_model="gj")
 OK_GROQ = {"choices": [{"message": {"content": '{"ok": true}'}}], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
 OK_GEMINI = {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}], "usageMetadata": {}}
 
 
-def router(script: dict[str, list[httpx.Response]]):
+GATEWAY_ONLY_GEMINI = Settings(groq_api_key="g", gemini_api_key="", groq_model="gq", gemini_model="gm", judge_model="gj",
+                               gateway_api_key="v", gateway_model="vg", gateway_judge_model="vj")
+
+
+def router(script: dict[str, list[httpx.Response]], settings: Settings = SETTINGS):
     """Each model answers with its scripted responses in order; unknown models get 403."""
     calls: list[tuple[str, dict]] = []
 
@@ -26,7 +30,7 @@ def router(script: dict[str, list[httpx.Response]]):
             raise answer
         return answer
 
-    return LLMRouter(SETTINGS, httpx.AsyncClient(transport=httpx.MockTransport(handle))), calls
+    return LLMRouter(settings, httpx.AsyncClient(transport=httpx.MockTransport(handle))), calls
 
 
 def run(r: LLMRouter, prefer: str, lead: str | None = None):
@@ -53,6 +57,28 @@ def test_a_lead_model_timeout_still_falls_back_within_its_provider():
     r, calls = router({"gj": [httpx.ReadTimeout("slow")], "gm": [httpx.Response(200, json=OK_GEMINI)]})
     _, usage = run(r, GEMINI, lead="gj")
     assert [m for m, _ in calls] == ["gj", "gm"] and usage.provider == GEMINI
+
+
+def test_gateway_takes_the_gemini_roles_when_there_is_no_gemini_key():
+    r, calls = router({"vg": [httpx.Response(200, json=OK_GROQ)]}, GATEWAY_ONLY_GEMINI)
+    _, usage = run(r, GEMINI)
+    assert usage.provider == GATEWAY and usage.model == "vg" and not usage.fallback
+    assert calls[0][1]["reasoning_effort"] == "low" and "temperature" not in calls[0][1]
+    assert r.describe() == {"groq": "gq > openai/gpt-oss-20b", "vercel": "vg > deepseek/deepseek-v3.1", "judge": "vj first"}
+
+
+def test_gateway_judge_model_is_tried_first_then_the_gateway_chain():
+    r, calls = router({"vj": [httpx.Response(503, json={})], "vg": [httpx.Response(200, json=OK_GROQ)]}, GATEWAY_ONLY_GEMINI)
+    _, usage = run(r, GEMINI, lead=r.judge_model)
+    assert [m for m, _ in calls] == ["vj", "vg"] and usage.provider == GATEWAY
+
+
+def test_rate_limited_groq_roles_fall_over_to_the_gateway():
+    limited = httpx.Response(429, headers={"retry-after": "60"}, json={})
+    r, calls = router({"gq": [limited], "openai/gpt-oss-20b": [limited], "vg": [httpx.Response(200, json=OK_GROQ)]},
+                      GATEWAY_ONLY_GEMINI)
+    _, usage = run(r, GROQ)
+    assert [m for m, _ in calls] == ["gq", "openai/gpt-oss-20b", "vg"] and usage.provider == GATEWAY
 
 
 def test_failure_message_names_the_problem_without_the_provider_body():
