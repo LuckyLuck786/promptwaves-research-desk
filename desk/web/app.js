@@ -39,12 +39,40 @@ const inr = (x) => `Rs ${Number(x).toLocaleString("en-IN", { maximumFractionDigi
 const tone = (x) => (x > 0 ? "up" : x < 0 ? "down" : "");
 const skeleton = (...widths) => el("div", { role: "status" }, el("span", { class: "sr-only", text: "Loading" }),
   el("div", { "aria-hidden": "true" }, widths.map((w) => el("div", { class: `skel ${w}` }))));
+// Wide tables scroll inside a labelled, focusable region so keyboard users can scroll them
+// and the page itself never scrolls sideways on a phone.
+const dataTable = (label, heads, rows) => el("div", { class: "table-wrap", role: "region", "aria-label": label, tabindex: "0" },
+  el("table", { class: "table" }, el("caption", { class: "sr-only", text: label }),
+    el("thead", {}, el("tr", {}, heads.map((h) => el("th", { scope: "col", text: h })))), el("tbody", {}, rows)));
 const badge = (value, extra = "") => el("span", { class: `badge ${extra || value}`, text: value });
 
 function setStatus(id, message, isError = false) {
   const node = $(id);
   node.textContent = message;
   node.classList.toggle("error", isError);
+}
+
+// Read text aloud with the browser's own speech engine. Nothing is sent anywhere.
+const VOICE_LOCALES = { en: "en-IN", hi: "hi-IN" };
+const canSpeak = "speechSynthesis" in window && "SpeechSynthesisUtterance" in window;
+
+function listenButton(getText, lang) {
+  const button = el("button", { class: "btn small", type: "button", "aria-pressed": "false", text: "Listen" });
+  const stop = () => { speechSynthesis.cancel(); button.textContent = "Listen"; button.setAttribute("aria-pressed", "false"); };
+  button.addEventListener("click", () => {
+    if (button.getAttribute("aria-pressed") === "true") { stop(); return; }
+    speechSynthesis.cancel();
+    const utterance = new SpeechSynthesisUtterance(getText());
+    utterance.lang = VOICE_LOCALES[lang] || lang;
+    const voice = speechSynthesis.getVoices().find((v) => v.lang.replace("_", "-").startsWith(utterance.lang.slice(0, 2)));
+    if (voice) utterance.voice = voice;
+    utterance.onend = stop;
+    utterance.onerror = stop;
+    button.textContent = "Stop";
+    button.setAttribute("aria-pressed", "true");
+    speechSynthesis.speak(utterance);
+  });
+  return button;
 }
 
 // ---- watchlist -----------------------------------------------------------
@@ -60,7 +88,8 @@ async function loadWatchlist() {
     return;
   }
   body.replaceChildren(...state.watch.map((s) => el("tr", { class: s.ticker === state.selected ? "selected" : "" },
-    el("td", {}, el("button", { class: "pick", type: "button", onclick: () => select(s.ticker), "aria-label": `Research ${s.name}` },
+    el("td", {}, el("button", { class: "pick", type: "button", onclick: () => select(s.ticker), "aria-label": `Research ${s.name}`,
+      "aria-current": s.ticker === state.selected ? "true" : null },
       el("span", { class: "sym", text: s.symbol }), el("span", { class: "small muted", text: s.sector }))),
     el("td", { class: "num", text: s.last_close.toLocaleString("en-IN") }),
     el("td", { class: `num ${tone(s.change_1d_pct)}`, text: `${signed(s.change_1d_pct)}%` }),
@@ -79,7 +108,13 @@ async function select(ticker) {
   $("analysis-h").textContent = `${s.name} (${s.symbol})`;
   $("analysis-sub").textContent = `${s.sector} · last close Rs ${s.last_close.toLocaleString("en-IN")} on ${s.last_date} · 20-day ${signed(s.return_20d_pct)}% vs NIFTY 50 ${signed(s.index_20d_pct)}%`;
   $("run").disabled = false;
-  document.querySelectorAll("#watch-body tr").forEach((tr, i) => tr.classList.toggle("selected", state.watch[i].ticker === ticker));
+  document.querySelectorAll("#watch-body tr").forEach((tr, i) => {
+    const isSelected = state.watch[i].ticker === ticker;
+    tr.classList.toggle("selected", isSelected);
+    const pick = tr.querySelector("button.pick");
+    if (isSelected) pick.setAttribute("aria-current", "true"); else pick.removeAttribute("aria-current");
+  });
+  if (canSpeak) speechSynthesis.cancel();
   setStatus("status", "");
   if (!state.reports[ticker]) {
     try { state.reports[ticker] = await api(`/api/report/${encodeURIComponent(ticker)}`); }
@@ -96,6 +131,7 @@ async function runAnalysis() {
   button.disabled = true;
   setStatus("status", "Researching: three agents are debating the evidence and a judge is weighing them. This takes about 30 to 60 seconds.");
   $("report").replaceChildren(skeleton("lg", "w80", "w60", "", "w80", "lg", "w60"));
+  $("report").setAttribute("aria-busy", "true");
   try {
     const report = await api(`/api/analyze/${encodeURIComponent(ticker)}`, { method: "POST" });
     state.reports[ticker] = report;
@@ -108,6 +144,7 @@ async function runAnalysis() {
     $("report").replaceChildren();
   } finally {
     button.disabled = false;
+    $("report").removeAttribute("aria-busy");
   }
 }
 
@@ -136,7 +173,8 @@ function renderReport(r) {
   const explainBox = el("div", { class: "box" });
   // lang marks the model's text so screen readers read Hindi with a Hindi voice.
   const renderExplain = (x, lang = explainBox.dataset.lang) => explainBox.replaceChildren(
-    el("div", { class: "row between" }, el("h3", { text: "In plain language" }), langButtons()),
+    el("div", { class: "row between" }, el("h3", { text: "In plain language" }),
+      el("div", { class: "lang" }, langButtons(), canSpeak ? listenButton(() => [x.summary, x.what_the_number_means, x.watch_out, x.disclosure].join(" "), lang) : null)),
     el("p", { text: x.summary, lang }),
     el("p", {}, el("strong", { text: "What the number means: " }), el("span", { lang, text: x.what_the_number_means })),
     el("p", {}, el("strong", { text: "Watch out: " }), el("span", { lang, text: x.watch_out })),
@@ -145,6 +183,7 @@ function renderReport(r) {
     ...[["en", "English"], ["hi", "हिन्दी"]].map(([code, label]) => el("button", {
       class: "btn small", type: "button", text: label, lang: code, "aria-pressed": String(explainBox.dataset.lang === code),
       onclick: async () => {
+        if (canSpeak) speechSynthesis.cancel();
         explainBox.dataset.lang = code;
         if (!r.explanations[code]) {
           explainBox.replaceChildren(skeleton("w80", "w60", "w80"));
@@ -186,10 +225,10 @@ function renderReport(r) {
   parts.push(keptOut.length ? el("ul", { class: "feed-list" }, keptOut.map(docItem)) : el("p", { class: "small muted", text: "Nothing was held or rejected." }));
 
   parts.push(el("details", { class: "box" }, el("summary", { text: `All evidence (${r.counts.documents} documents, ${r.counts.accepted} used)` }),
-    el("table", { class: "table" }, el("thead", {}, el("tr", {}, ["Id", "Title", "Source", "Trust", "Verdict"].map((h) => el("th", { scope: "col", text: h })))),
-      el("tbody", {}, r.evidence.map((d) => el("tr", {},
+    dataTable("All evidence with trust and screening verdict", ["Id", "Title", "Source", "Trust", "Verdict"],
+      r.evidence.map((d) => el("tr", {},
         el("td", {}, citeButton(r, d.id, "")), el("td", { text: d.title }), el("td", { class: "small", text: d.source_name }),
-        el("td", {}, badge(d.trust, "neutral")), el("td", {}, badge(d.verdict))))))));
+        el("td", {}, badge(d.trust, "neutral")), el("td", {}, badge(d.verdict)))))));
 
   const u = r.usage_totals;
   parts.push(el("details", { class: "box" }, el("summary", { text: "Run details: models, cost and warnings" }),
@@ -268,27 +307,27 @@ async function submitFeed(event) {
 async function loadPortfolio() {
   const box = $("portfolio");
   box.replaceChildren(skeleton("w80", "lg", "w60"));
+  box.setAttribute("aria-busy", "true");
   let p;
   try { p = await api("/api/portfolio"); } catch (err) { box.replaceChildren(el("p", { class: "status error", text: err.message })); return; }
-  const table = (heads, rows) => el("table", { class: "table" },
-    el("thead", {}, el("tr", {}, heads.map((h) => el("th", { scope: "col", text: h })))), el("tbody", {}, rows));
+  finally { box.removeAttribute("aria-busy"); }
   box.replaceChildren(...[
     el("div", { class: "kv" },
       ...[["Invested", inr(p.invested_inr)], ["Cash", inr(p.cash_inr)], [`1-day VaR (${pct(p.var_confidence)})`, `${p.var_1d_pct}%`],
         ["4-week VaR (approx.)", `${p.var_20d_pct}%`]].map(([k, v]) => el("div", {}, el("span", { class: "k", text: k }), el("span", { class: "v", text: v })))),
     p.scaled_for_drawdown ? el("p", { class: "small", text: "Positions were scaled down to keep the backtested drawdown inside the limit." }) : null,
     el("h3", { text: "Holdings" }),
-    p.holdings.length ? table(["Stock", "Sector", "Beat odds", "Basis", "Weight", "Shares", "Value"], p.holdings.map((h) => el("tr", {},
+    p.holdings.length ? dataTable("Paper portfolio holdings", ["Stock", "Sector", "Beat odds", "Basis", "Weight", "Shares", "Value"], p.holdings.map((h) => el("tr", {},
       el("td", { text: h.symbol }), el("td", { text: h.sector }), el("td", { class: "num", text: pct(h.probability) }),
       el("td", { class: "small", text: h.basis }), el("td", { class: "num", text: pct(h.weight, 1) }),
       el("td", { class: "num", text: String(h.shares) }), el("td", { class: "num", text: inr(h.value_inr) }))))
       : el("p", { class: "small muted", text: "No stock has an edge above a coin flip right now, so the paper portfolio stays in cash." }),
     el("h3", { text: "Risk limits" }),
-    table(["Limit", "Allowed", "Actual", "Status"], p.limits.map((l) => el("tr", {},
+    dataTable("Risk limits, allowed versus actual", ["Limit", "Allowed", "Actual", "Status"], p.limits.map((l) => el("tr", {},
       el("td", { text: l.limit }), el("td", { class: "num", text: pct(l.max ?? l.min, 0) + (l.min !== undefined ? " min" : " max") }),
       el("td", { class: "num", text: pct(l.actual, 1) }), el("td", {}, badge(l.ok ? "within" : "breach", l.ok ? "accepted" : "rejected"))))),
     el("h3", { text: "Stress tests (illustrative scenarios)" }),
-    table(["Scenario", "Portfolio move", "Paper P&L"], p.stress_tests.map((s) => el("tr", {},
+    dataTable("Stress tests: portfolio move and paper profit or loss", ["Scenario", "Portfolio move", "Paper P&L"], p.stress_tests.map((s) => el("tr", {},
       el("td", { text: s.scenario }), el("td", { class: `num ${tone(s.pnl_pct)}`, text: `${signed(s.pnl_pct)}%` }),
       el("td", { class: `num ${tone(s.pnl_inr)}`, text: inr(s.pnl_inr) })))),
   ].filter(Boolean));

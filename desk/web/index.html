@@ -22,8 +22,8 @@
   <main class="layout">
     <section class="panel" aria-labelledby="watch-h">
       <h2 id="watch-h">Watchlist</h2>
-      <p class="muted small">NSE stocks vs NIFTY 50. Pick one to research.</p>
-      <table class="table watch">
+      <p class="muted small" id="watch-note">NSE stocks vs NIFTY 50. Pick one to research. Beat odds is the chance of beating the NIFTY 50 over 4 weeks.</p>
+      <table class="table watch" aria-describedby="watch-note">
         <caption class="sr-only">Watchlist with last price, one-day change and latest forecast</caption>
         <thead><tr><th scope="col">Stock</th><th scope="col" class="num">Price</th><th scope="col" class="num">1D</th><th scope="col" class="num">Beat odds</th></tr></thead>
         <tbody id="watch-body"></tbody>
@@ -48,11 +48,11 @@
       <form id="feed-form" class="form" novalidate>
         <label for="f-ticker">Applies to</label>
         <select id="f-ticker" name="ticker"></select>
-        <label for="f-title">Headline</label>
+        <label for="f-title">Headline <span class="muted">(required)</span></label>
         <input id="f-title" name="title" required minlength="3" maxlength="200" autocomplete="off">
-        <label for="f-body">Details</label>
+        <label for="f-body">Details <span class="muted">(optional)</span></label>
         <textarea id="f-body" name="body" rows="4" maxlength="4000"></textarea>
-        <label for="f-source">Source name</label>
+        <label for="f-source">Source name <span class="muted">(required)</span></label>
         <input id="f-source" name="source_name" required maxlength="120" placeholder="e.g. Reserve Bank of India" autocomplete="off">
         <label for="f-url">Source link <span class="muted">(optional)</span></label>
         <input id="f-url" name="url" type="url" maxlength="500" placeholder="https://" autocomplete="off">
