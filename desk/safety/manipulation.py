@@ -16,7 +16,7 @@ MATERIAL_EVENTS: dict[str, re.Pattern[str]] = {
     for name, pattern in {
         "fraud": r"\bfraud\w*|\bscam\w*|\bembezzl\w*|accounting irregularit\w*|\bforensic audit",
         "raid": r"\braid\w*|\bsearch(es)? and seizure|\bsurvey operation",
-        "probe": r"\bprobe\w*|\binvestigat\w*|\bshow[- ]cause\b",
+        "probe": r"\bprob(?:e|es|ed|ing)\b|\binvestigat\w*|\bshow[- ]cause\b|\bscrutin\w*|\bunder (?:the )?scanner\b",
         "default": r"\bdefault\w*|\binsolven\w*|\bbankrupt\w*|\bnclt\b",
         "management exit": r"\bresign\w*|\bsteps? down\b|\bsacked\b|\bousted\b",
         "regulatory action": r"\bpenalt\w*|\bban(ned|s)?\b|\bbarred\b|\bsebi order\b|\bdebarred\b",

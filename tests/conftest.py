@@ -54,13 +54,15 @@ def _first_sentence(text: str) -> str:
 class FakeLLM:
     """Bull/bear/skeptic each cite the price document; the bear also invents one claim."""
 
+    judge_model = None
+
     def __init__(self) -> None:
         self.prompts: list[str] = []
 
     def describe(self) -> dict:
         return {"groq": "fake-groq", "gemini": "fake-gemini"}
 
-    async def json(self, role: str, prefer: str, system: str, user: str):
+    async def json(self, role: str, prefer: str, system: str, user: str, lead_model: str | None = None):
         self.prompts.append(system + "\n" + user)
         docs = {m["id"]: m["text"] for m in DOC.finditer(user)}
         px = next((i for i in docs if i.startswith("PX-")), None)

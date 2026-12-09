@@ -202,7 +202,8 @@ class Desk:
         base_text = (f"beat the {BENCHMARK_NAME} in {br.wins} of {br.windows} past 20-day windows; "
                      f"shrunk toward 50% this is {br.shrunk:.0%}")
         judge, usage = await llm.json("judge", agents.JUDGE_PROVIDER, *agents.judge_prompt(
-            stock, base_text, verified, [r for r in rebuttals if r.verified], screening_notes, change_notes))
+            stock, base_text, verified, [r for r in rebuttals if r.verified], screening_notes, change_notes),
+            lead_model=llm.judge_model)
         usages.append(usage)
 
         factors: dict[str, Factor] = {}
@@ -237,7 +238,10 @@ class Desk:
             "guardrail_removed": removed + removed2, "warnings": warnings, "disclosure": DISCLOSURE,
             "models": llm.describe(), "explanations": {},
         }
-        report["explanations"]["en"] = await self._explain(llm, report, "en", usages)
+        try:
+            report["explanations"]["en"] = await self._explain(llm, report, "en", usages)
+        except LLMError as exc:  # the forecast stands on its own; the summary can be retried from the UI
+            warnings.append(f"Plain-language summary failed: {exc}")
         report["usage"] = [u.to_dict() for u in usages]
         report["usage_totals"] = {
             "calls": len(usages), "input_tokens": sum(u.input_tokens for u in usages),

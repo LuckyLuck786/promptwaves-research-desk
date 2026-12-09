@@ -11,6 +11,8 @@ from difflib import SequenceMatcher
 from desk.evidence.models import Document
 
 MIN_QUOTE_CHARS = 12
+# Models often join separate passages of one document; each piece must still be verbatim.
+QUOTE_PIECES = re.compile(r"\s*(?:\.\.\.|\u2026)\s*|(?<=[.;])\s+(?=[a-z0-9])")
 MAX_CLAIM_CHARS = 400
 FUZZY_MATCH_RATIO = 0.9
 NUMBER_TOLERANCE = 0.051
@@ -35,6 +37,7 @@ class Claim:
     verified: bool = False
     reason: str = ""
     target_claim_id: str | None = None
+    match: str = ""  # the passage actually found in the document, for highlighting near-verbatim quotes
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -50,11 +53,21 @@ def _numbers(text: str) -> list[float]:
     return [abs(float(n)) for n in NUMBER.findall(FRAMING.sub(" ", normalize(text)))]
 
 
-def _quote_in_text(quote: str, text: str) -> bool:
+def _find_quote(quote: str, text: str) -> str | None:
+    """The matching passage of `text` (both normalized), allowing small copying slips."""
     if quote in text:
-        return True
-    match = SequenceMatcher(None, text, quote, autojunk=False).find_longest_match(0, len(text), 0, len(quote))
-    return match.size >= FUZZY_MATCH_RATIO * len(quote)
+        return quote
+    m = SequenceMatcher(None, text, quote, autojunk=False).find_longest_match(0, len(text), 0, len(quote))
+    return text[m.a:m.a + m.size] if m.size >= FUZZY_MATCH_RATIO * len(quote) else None
+
+
+def _find_pieces(quote: str, text: str) -> list[str]:
+    """Every checkable piece of a stitched quote, or [] if any piece is not in the text.
+    Pieces too short to check are dropped, so numbers in them cannot support the claim."""
+    pieces = [p.strip(" .;") for p in QUOTE_PIECES.split(quote)]
+    pieces = [p for p in pieces if len(p) >= MIN_QUOTE_CHARS]
+    found = [_find_quote(p, text) for p in pieces]
+    return found if len(pieces) > 1 and all(found) else []
 
 
 def verify(claim: Claim, docs: dict[str, Document]) -> Claim:
@@ -72,9 +85,13 @@ def verify(claim: Claim, docs: dict[str, Document]) -> Claim:
     quote = normalize(claim.quote)
     if len(quote) < MIN_QUOTE_CHARS:
         return fail("quote too short to check")
-    if not _quote_in_text(quote, normalize(doc.text)):
+    text = normalize(doc.text)
+    found = _find_quote(quote, text)
+    pieces = [found] if found else _find_pieces(quote, text)
+    if not pieces:
         return fail(f"quote not found in {doc.id}")
-    quoted = _numbers(claim.quote)
+    claim.match = max(pieces, key=len)
+    quoted = _numbers(" ".join(pieces))
     for value in _numbers(claim.claim):
         if not any(abs(value - q) <= NUMBER_TOLERANCE for q in quoted):
             return fail(f"number {value:g} is not in the quoted passage")

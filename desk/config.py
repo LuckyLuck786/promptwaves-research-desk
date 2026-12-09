@@ -13,7 +13,14 @@ DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
 # Tried in order when the primary model is rate-limited or overloaded.
 GROQ_FALLBACK_MODELS = ("openai/gpt-oss-20b",)
 GEMINI_FALLBACK_MODELS = ("gemini-3.8-flash", "gemini-3.6-flash")
-LLM_TIMEOUT_SECONDS = 90.0
+# The judge does the hardest reasoning, so it tries the strongest free model first.
+# It is often overloaded, so it gets a short time cap before falling back.
+DEFAULT_JUDGE_MODEL = "gemini-4-hydrogen"
+LEAD_MODEL_TIMEOUT_SECONDS = 40.0
+LLM_TIMEOUT_SECONDS = 45.0  # a healthy call takes 2 to 15 seconds; fail over instead of hanging
+RETRY_AFTER_MAX_SECONDS = 20.0  # wait this long at most for a rate limit to reset before falling back
+BUSY_COOLDOWN_SECONDS = 60.0  # skip an overloaded or timed-out model for this long
+MAX_COOLDOWN_SECONDS = 3600.0  # re-check an exhausted or disabled model at least hourly
 LLM_TEMPERATURE = 0.2
 
 # --- Market data -----------------------------------------------------------
@@ -55,6 +62,7 @@ class Settings:
     gemini_api_key: str
     groq_model: str
     gemini_model: str
+    judge_model: str
 
 
 def load_settings() -> Settings:
@@ -68,4 +76,5 @@ def load_settings() -> Settings:
         gemini_api_key=gemini_key,
         groq_model=os.environ.get("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip(),
         gemini_model=os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip(),
+        judge_model=os.environ.get("GEMINI_JUDGE_MODEL", DEFAULT_JUDGE_MODEL).strip(),
     )

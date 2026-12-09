@@ -6,16 +6,18 @@ different mistakes, which makes the debate less of an echo chamber.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 
 import httpx
 
 from desk.config import (
-    GEMINI_FALLBACK_MODELS, GEMINI_GENERATE_URL, GROQ_CHAT_URL, GROQ_FALLBACK_MODELS, LLM_TEMPERATURE,
-    LLM_TIMEOUT_SECONDS, Settings,
+    BUSY_COOLDOWN_SECONDS, GEMINI_FALLBACK_MODELS, GEMINI_GENERATE_URL, GROQ_CHAT_URL, GROQ_FALLBACK_MODELS,
+    LEAD_MODEL_TIMEOUT_SECONDS, LLM_TEMPERATURE, LLM_TIMEOUT_SECONDS, MAX_COOLDOWN_SECONDS, RETRY_AFTER_MAX_SECONDS,
+    Settings,
 )
 
 GROQ = "groq"
@@ -37,6 +39,7 @@ class Usage:
     output_tokens: int
     seconds: float
     fallback: bool = False
+    skipped: list[str] = field(default_factory=list)  # models tried first and why they failed
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -55,10 +58,50 @@ def parse_json(text: str) -> dict:
     return value
 
 
+FAILURE_LABELS = {429: "rate limited", 503: "overloaded", 500: "server error", 403: "not enabled", 404: "unavailable"}
+
+
+def _short(exc: Exception) -> str:
+    """A few words for the run report on why a model was skipped."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        return f"{FAILURE_LABELS.get(code, 'failed')} (HTTP {code})"
+    if isinstance(exc, httpx.TimeoutException):
+        return "timed out"
+    return "bad response"
+
+
+def retry_after(response: httpx.Response) -> float | None:
+    """Seconds to wait: Groq sends a retry-after header, Gemini a retryDelay like "62497s" in the body."""
+    try:
+        return float(response.headers.get("retry-after", ""))
+    except ValueError:
+        pass
+    try:
+        details = response.json().get("error", {}).get("details", [])
+        delay = next(d["retryDelay"] for d in details if isinstance(d, dict) and "retryDelay" in d)
+        return float(str(delay).rstrip("s"))
+    except (ValueError, AttributeError, StopIteration, TypeError, KeyError):
+        return None
+
+
+def cooldown_for(exc: Exception) -> float:
+    """How long to skip a model after this failure. 0 means try it again next time."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        if code == 429:
+            return min(retry_after(exc.response) or BUSY_COOLDOWN_SECONDS, MAX_COOLDOWN_SECONDS)
+        if code in (403, 404):
+            return MAX_COOLDOWN_SECONDS
+        return BUSY_COOLDOWN_SECONDS if code >= 500 else 0.0
+    return BUSY_COOLDOWN_SECONDS if isinstance(exc, (httpx.TimeoutException, httpx.TransportError)) else 0.0
+
+
 class LLMRouter:
     def __init__(self, settings: Settings, client: httpx.AsyncClient | None = None) -> None:
         self._s = settings
         self._client = client or httpx.AsyncClient(timeout=LLM_TIMEOUT_SECONDS)
+        self._resting: dict[str, float] = {}  # model -> monotonic time it may be tried again
 
     @property
     def providers(self) -> list[str]:
@@ -70,31 +113,65 @@ class LLMRouter:
                           else (self._s.gemini_model, GEMINI_FALLBACK_MODELS))
         return [primary] + [m for m in extra if m != primary]
 
-    def describe(self) -> dict[str, str]:
-        return {p: " > ".join(self.models(p)) for p in self.providers}
+    @property
+    def judge_model(self) -> str | None:
+        return self._s.judge_model if GEMINI in self.providers and self._s.judge_model else None
 
-    async def json(self, role: str, prefer: str, system: str, user: str) -> tuple[dict, Usage]:
+    def describe(self) -> dict[str, str]:
+        models = {p: " > ".join(self.models(p)) for p in self.providers}
+        if self.judge_model:
+            models["judge"] = f"{self.judge_model} first"
+        return models
+
+    async def json(self, role: str, prefer: str, system: str, user: str,
+                   lead_model: str | None = None) -> tuple[dict, Usage]:
+        """Try `lead_model` (time-capped), then the preferred provider's models, then the other provider's."""
         order = [prefer] if prefer in self.providers else []
         order += [p for p in self.providers if p not in order]
         attempts = [(p, m) for p in order for m in self.models(p)]
-        errors = []
-        for n, (provider, model) in enumerate(attempts):
+        if lead_model and order and order[0] == prefer:
+            attempts = [(prefer, lead_model)] + [a for a in attempts if a != (prefer, lead_model)]
+        intended = attempts[0] if attempts else None
+        now = time.monotonic()
+        # If every model is resting, try them all rather than fail outright.
+        any_ready = any(self._resting.get(m, 0.0) <= now for _, m in attempts)
+        errors: list[str] = []
+        skipped: list[str] = []
+        for provider, model in attempts:
+            if any_ready and self._resting.get(model, 0.0) > now:
+                skipped.append(f"{model} resting after a recent limit")
+                continue
             started = time.perf_counter()
+            timeout = LEAD_MODEL_TIMEOUT_SECONDS if model == lead_model else LLM_TIMEOUT_SECONDS
             try:
-                call = self._groq if provider == GROQ else self._gemini
-                text, tokens_in, tokens_out = await call(model, system, user)
-                usage = Usage(role, provider, model, tokens_in, tokens_out,
-                              round(time.perf_counter() - started, 2), fallback=n > 0)
+                text, tokens_in, tokens_out = await self._call(provider, model, system, user, timeout)
+                self._resting.pop(model, None)
+                usage = Usage(role, provider, model, tokens_in, tokens_out, round(time.perf_counter() - started, 2),
+                              fallback=(provider, model) != intended, skipped=skipped)
                 return parse_json(text), usage
-            except (httpx.TimeoutException, httpx.TransportError) as exc:
-                errors.append(f"{model}: {type(exc).__name__}")
-            except httpx.HTTPStatusError as exc:
-                errors.append(f"{model}: HTTP {exc.response.status_code} {exc.response.text[:160]}")
-            except (LLMError, json.JSONDecodeError) as exc:
-                errors.append(f"{model}: {exc}")
+            except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError, LLMError,
+                    json.JSONDecodeError) as exc:
+                detail = (f"HTTP {exc.response.status_code} {exc.response.text[:160]}"
+                          if isinstance(exc, httpx.HTTPStatusError) else str(exc) or type(exc).__name__)
+                errors.append(f"{model}: {detail}")
+                skipped.append(f"{model} {_short(exc)}")
+                if rest := cooldown_for(exc):
+                    self._resting[model] = time.monotonic() + rest
         raise LLMError(f"All models failed for {role}: " + " | ".join(errors))
 
-    async def _groq(self, model: str, system: str, user: str) -> tuple[str, int, int]:
+    async def _call(self, provider: str, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
+        """One model call. A rate limit with a short retry-after is waited out once rather than failing over."""
+        call = self._groq if provider == GROQ else self._gemini
+        try:
+            return await call(model, system, user, timeout)
+        except httpx.HTTPStatusError as exc:
+            wait = retry_after(exc.response)
+            if exc.response.status_code != 429 or wait is None or wait > RETRY_AFTER_MAX_SECONDS:
+                raise
+        await asyncio.sleep(wait)
+        return await call(model, system, user, timeout)
+
+    async def _groq(self, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
         extra = {"reasoning_effort": "low", "include_reasoning": False} if model.startswith(GPT_OSS_PREFIX) else {}
         resp = await self._client.post(
             GROQ_CHAT_URL,
@@ -106,24 +183,27 @@ class LLMRouter:
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}],
                 **extra,
             },
+            timeout=timeout,
         )
         resp.raise_for_status()
         body = resp.json()
         usage = body.get("usage") or {}
         return body["choices"][0]["message"]["content"], usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
 
-    async def _gemini(self, model: str, system: str, user: str) -> tuple[str, int, int]:
+    async def _gemini(self, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
         resp = await self._client.post(
             GEMINI_GENERATE_URL.format(model=model),
             headers={"x-goog-api-key": self._s.gemini_api_key},
             json={
                 "systemInstruction": {"parts": [{"text": system}]},
                 "contents": [{"role": "user", "parts": [{"text": user}]}],
+                # No temperature: Gemini 3+ is tuned for the default and newer models reject it.
                 "generationConfig": {
-                    "temperature": LLM_TEMPERATURE, "responseMimeType": "application/json",
+                    "responseMimeType": "application/json",
                     "thinkingConfig": {"thinkingLevel": "low"},
                 },
             },
+            timeout=timeout,
         )
         resp.raise_for_status()
         body = resp.json()

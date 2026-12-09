@@ -150,7 +150,9 @@ function renderReport(r) {
       },
     })));
   explainBox.dataset.lang = "en";
-  renderExplain(r.explanations.en);
+  if (r.explanations.en) renderExplain(r.explanations.en);
+  else explainBox.replaceChildren(el("div", { class: "row between" }, el("h3", { text: "In plain language" }), langButtons()),
+    el("p", { class: "status error", text: "The plain-language summary could not be written this time. Choose a language to try again." }));
   parts.push(explainBox);
 
   parts.push(el("div", { class: "box" }, el("h3", { text: "Why this number" }),
@@ -159,7 +161,7 @@ function renderReport(r) {
       const c = claimsById[x.claim_id] || {};
       return el("li", {},
         el("span", { class: `num ${tone(x.shift_pp)}`, text: `${signed(x.shift_pp, 1)} pts` }),
-        el("span", {}, c.claim || x.claim_id, " ", citeButton(r, c.doc_id, c.quote), " ", badge(x.trust, "neutral"),
+        el("span", {}, c.claim || x.claim_id, " ", citeButton(r, c.doc_id, c.match || c.quote), " ", badge(x.trust, "neutral"),
           el("span", { class: "small muted", text: ` ${x.why}` })));
     }))));
 
@@ -171,7 +173,7 @@ function renderReport(r) {
     el("h4", { text: title }),
     [...r.claims, ...r.rebuttals].filter((c) => c.agent === agent).map((c) => el("div", { class: `claim ${c.verified ? "" : "discarded"}` },
       c.target_claim_id ? el("span", { class: "small muted", text: `Rebuts ${c.target_claim_id}: ` }) : null,
-      el("span", { text: `${c.id}. ${c.claim} ` }), c.verified ? citeButton(r, c.doc_id, c.quote) : null,
+      el("span", { text: `${c.id}. ${c.claim} ` }), c.verified ? citeButton(r, c.doc_id, c.match || c.quote) : null,
       c.verified ? null : el("span", { class: "why", text: `Discarded: ${c.reason}` })))))));
 
   const keptOut = r.evidence.filter((d) => d.verdict !== "accepted");
@@ -187,7 +189,7 @@ function renderReport(r) {
   const u = r.usage_totals;
   parts.push(el("details", { class: "box" }, el("summary", { text: "Run details: models, cost and warnings" }),
     el("p", { class: "small", text: `Models: ${Object.entries(r.models).map(([p, m]) => `${p} ${m}`).join(", ")}. ${u.calls} model calls, ${u.input_tokens.toLocaleString()} input and ${u.output_tokens.toLocaleString()} output tokens, ${u.fallbacks} provider fallbacks.` }),
-    el("ul", { class: "small" }, r.usage.map((x) => el("li", { text: `${x.role}: ${x.provider} ${x.model}, ${x.input_tokens}+${x.output_tokens} tokens, ${x.seconds}s${x.fallback ? " (fallback)" : ""}` }))),
+    el("ul", { class: "small" }, r.usage.map((x) => el("li", { text: `${x.role}: ${x.provider} ${x.model}, ${x.input_tokens}+${x.output_tokens} tokens, ${x.seconds}s${x.skipped && x.skipped.length ? ` (after ${x.skipped.join(", ")})` : ""}` }))),
     r.guardrail_removed.length ? el("p", { class: "small", text: `Guardrails removed ${r.guardrail_removed.length} sentence(s) with promissory language.` }) : null,
     r.warnings.length ? el("ul", { class: "small" }, r.warnings.map((w) => el("li", { class: "down", text: w }))) : null));
 

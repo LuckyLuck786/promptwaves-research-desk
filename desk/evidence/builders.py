@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import date
 from typing import Any
 
 import pandas as pd
@@ -15,7 +16,12 @@ from desk.market.universe import Stock
 from desk.safety.injection import clean_text
 
 CRORE = 10_000_000
-RESULT_ROWS = ("Total Revenue", "Net Interest Income", "Operating Income", "Net Income")
+STALE_RESULTS_DAYS = 200  # a quarter is reported within ~45 days, so older than this means the feed is behind
+# Row in the data source -> label. Net interest income only means something for lenders.
+RESULT_ROWS = {"Total Revenue": "Total revenue", "Net Interest Income": "Net interest income",
+               "Operating Income": "Operating income", "Net Income": "Net income"}
+LENDER_ONLY_ROWS = {"Net Interest Income"}
+LENDER_SECTORS = {"Banking"}
 
 
 def _inr(value: float) -> str:
@@ -27,7 +33,8 @@ def _crore(value: float) -> str:
 
 
 def price_document(stock: Stock, st: PriceStats) -> Document:
-    br = st.base_rate
+    # The past-window record is left out on purpose: it is the forecast's starting point
+    # (the base rate), so letting agents cite it as evidence would count it twice.
     text = (
         f"{stock.name} ({stock.symbol}) last close {_inr(st.last_close)} on {st.last_date}. "
         f"1-day change {st.change_1d_pct:+.2f}%. "
@@ -35,8 +42,7 @@ def price_document(stock: Stock, st: PriceStats) -> Document:
         f"60-day return {st.return_60d_pct:+.2f}% versus {BENCHMARK_NAME} {st.index_60d_pct:+.2f}%. "
         f"52-week high {_inr(st.high_52w)} and 52-week low {_inr(st.low_52w)}. "
         f"Annualised volatility over 60 days {st.volatility_pct:.1f}%. "
-        f"Beta to {BENCHMARK_NAME} over 1 year {st.beta:.2f}. "
-        f"It beat {BENCHMARK_NAME} in {br.wins} of {br.windows} past 20-trading-day windows."
+        f"Beta to {BENCHMARK_NAME} over 1 year {st.beta:.2f}."
     )
     return Document(
         id=f"PX-{stock.symbol}", ticker=stock.ticker, title=f"{stock.symbol} price and risk statistics",
@@ -45,7 +51,8 @@ def price_document(stock: Stock, st: PriceStats) -> Document:
     )
 
 
-def profile_document(stock: Stock, info: dict[str, Any]) -> Document | None:
+def profile_document(stock: Stock, info: dict[str, Any], today: date | None = None) -> Document | None:
+    as_of = (today or date.today()).isoformat()
     parts: list[str] = []
     if info.get("industry"):
         parts.append(f"{stock.name} operates in {info.get('sector', stock.sector)}, industry {info['industry']}.")
@@ -70,32 +77,40 @@ def profile_document(stock: Stock, info: dict[str, Any]) -> Document | None:
             parts.append(f"{label} {info[key] * 100:.1f}%.")
     if not parts:
         return None
+    parts.append(f"Snapshot fetched on {as_of}.")
     return Document(
         id=f"PF-{stock.symbol}", ticker=stock.ticker, title=f"{stock.symbol} company profile and ratios",
         text=" ".join(parts), source_name=f"{SOURCE_NAME}, company profile",
-        url=f"https://finance.yahoo.com/quote/{stock.ticker}/key-statistics", published_at=None,
+        url=f"https://finance.yahoo.com/quote/{stock.ticker}/key-statistics", published_at=as_of,
         kind="profile", trust=Trust.DATA,
     )
 
 
-def results_document(stock: Stock, income: pd.DataFrame) -> Document | None:
+def results_document(stock: Stock, income: pd.DataFrame, today: date | None = None) -> Document | None:
     if income is None or income.empty:
         return None
-    rows = [r for r in RESULT_ROWS if r in income.index]
+    rows = [r for r in RESULT_ROWS if r in income.index
+            and (r not in LENDER_ONLY_ROWS or stock.sector in LENDER_SECTORS)]
     quarters = list(income.columns)[:2]
-    sentences = []
-    for q in quarters:
-        figures = [f"{r} {_crore(income.at[r, q])}" for r in rows if pd.notna(income.at[r, q])]
-        if figures:
-            sentences.append(f"Quarter ended {pd.Timestamp(q).strftime('%Y-%m-%d')}: " + "; ".join(figures) + ".")
+    # One figure per sentence so each can be quoted on its own.
+    sentences = [f"{RESULT_ROWS[r]} for the quarter ended {pd.Timestamp(q).strftime('%Y-%m-%d')} was {_crore(income.at[r, q])}."
+                 for q in quarters for r in rows if pd.notna(income.at[r, q])]
     if not sentences:
         return None
-    latest = pd.Timestamp(quarters[0]).strftime("%Y-%m-%d")
+    latest = pd.Timestamp(quarters[0]).date()
+    age_days = ((today or date.today()) - latest).days
+    flags = []
+    title = f"{stock.symbol} quarterly results (latest {latest.isoformat()})"
+    if age_days > STALE_RESULTS_DAYS:
+        months = age_days // 30
+        sentences.append(f"These are the newest figures the data source has; they are about {months} months old.")
+        flags.append(f"Stale: latest reported quarter is about {months} months old")
+        title += f", about {months} months old"
     return Document(
-        id=f"QR-{stock.symbol}", ticker=stock.ticker, title=f"{stock.symbol} quarterly results (latest {latest})",
+        id=f"QR-{stock.symbol}", ticker=stock.ticker, title=title,
         text=" ".join(sentences), source_name=f"{SOURCE_NAME}, quarterly income statement",
-        url=f"https://finance.yahoo.com/quote/{stock.ticker}/financials", published_at=latest,
-        kind="results", trust=Trust.DATA,
+        url=f"https://finance.yahoo.com/quote/{stock.ticker}/financials", published_at=latest.isoformat(),
+        kind="results", trust=Trust.DATA, flags=flags,
     )
 
 

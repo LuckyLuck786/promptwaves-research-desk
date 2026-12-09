@@ -1,0 +1,86 @@
+import asyncio
+import json
+
+import httpx
+
+from desk.config import Settings
+from desk.research.llm import GEMINI, GROQ, LLMRouter
+
+SETTINGS = Settings(groq_api_key="g", gemini_api_key="m", groq_model="gq", gemini_model="gm", judge_model="gj")
+OK_GROQ = {"choices": [{"message": {"content": '{"ok": true}'}}], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
+OK_GEMINI = {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}], "usageMetadata": {}}
+
+
+def router(script: dict[str, list[httpx.Response]]):
+    """Each model answers with its scripted responses in order; unknown models get 403."""
+    calls: list[tuple[str, dict]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        model = body.get("model") or request.url.path.split("/models/")[1].split(":")[0]
+        calls.append((model, body))
+        queue = script.get(model) or [httpx.Response(403, json={"error": "blocked"})]
+        return queue.pop(0) if len(queue) > 1 else queue[0]
+
+    return LLMRouter(SETTINGS, httpx.AsyncClient(transport=httpx.MockTransport(handle))), calls
+
+
+def run(r: LLMRouter, prefer: str, lead: str | None = None):
+    return asyncio.run(r.json("judge", prefer, "system", "user", lead_model=lead))
+
+
+def test_lead_model_is_tried_first_and_falls_back_when_overloaded():
+    r, calls = router({"gj": [httpx.Response(503, json={"error": "high demand"})], "gm": [httpx.Response(200, json=OK_GEMINI)]})
+    data, usage = run(r, GEMINI, lead="gj")
+    assert data == {"ok": True}
+    assert [m for m, _ in calls] == ["gj", "gm"]
+    assert usage.model == "gm" and usage.fallback
+    assert usage.skipped == ["gj overloaded (HTTP 503)"]
+
+
+def test_short_rate_limit_is_waited_out_on_the_same_model():
+    limited = httpx.Response(429, headers={"retry-after": "0"}, json={"error": "tpm"})
+    r, calls = router({"gq": [limited, httpx.Response(200, json=OK_GROQ)]})
+    _, usage = run(r, GROQ)
+    assert [m for m, _ in calls] == ["gq", "gq"]
+    assert usage.provider == GROQ and not usage.fallback
+
+
+def test_long_rate_limit_fails_over_instead_of_waiting():
+    limited = httpx.Response(429, headers={"retry-after": "600"}, json={"error": "daily"})
+    r, calls = router({"gq": [limited], "gm": [httpx.Response(200, json=OK_GEMINI)]})
+    _, usage = run(r, GROQ)
+    assert [m for m, _ in calls].count("gq") == 1
+    assert usage.provider == GEMINI and usage.fallback
+
+
+def test_gemini_requests_leave_temperature_at_the_model_default():
+    r, calls = router({"gm": [httpx.Response(200, json=OK_GEMINI)]})
+    run(r, GEMINI)
+    assert "temperature" not in calls[0][1]["generationConfig"]
+
+
+def test_gemini_daily_limit_puts_the_model_to_rest_for_later_calls():
+    exhausted = httpx.Response(429, json={"error": {"details": [{"retryDelay": "62497s"}]}})
+    r, calls = router({"gm": [exhausted], "gemini-3.8-flash": [httpx.Response(200, json=OK_GEMINI)]})
+    _, first = run(r, GEMINI)
+    _, second = run(r, GEMINI)
+    assert [m for m, _ in calls] == ["gm", "gemini-3.8-flash", "gemini-3.8-flash"]
+    assert first.model == second.model == "gemini-3.8-flash" and second.fallback
+    assert second.skipped == ["gm resting after a recent limit"]
+
+
+def test_short_gemini_retry_delay_in_the_body_is_waited_out():
+    limited = httpx.Response(429, json={"error": {"details": [{"retryDelay": "0s"}]}})
+    r, calls = router({"gm": [limited, httpx.Response(200, json=OK_GEMINI)]})
+    _, usage = run(r, GEMINI)
+    assert [m for m, _ in calls] == ["gm", "gm"] and not usage.fallback
+
+
+def test_resting_models_of_the_other_provider_are_not_reported():
+    exhausted = httpx.Response(429, json={"error": {"details": [{"retryDelay": "600s"}]}})
+    r, _ = router({"gm": [exhausted], "gemini-3.8-flash": [exhausted], "gemini-3.6-flash": [exhausted],
+                   "gq": [httpx.Response(200, json=OK_GROQ)]})
+    run(r, GEMINI)  # puts every Gemini model to rest, answered by Groq
+    _, usage = run(r, GROQ)
+    assert usage.model == "gq" and usage.skipped == [] and not usage.fallback

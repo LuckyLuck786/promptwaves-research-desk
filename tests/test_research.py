@@ -103,3 +103,35 @@ def test_max_drawdown():
 
 def test_typographic_hyphens_are_normalised():
     assert claim("Its 20‑day return was +3.10%.", "20‑day return +3.10% versus NIFTY 50 +1.20%").verified
+
+
+def test_old_quarterly_results_are_labelled_stale_and_profile_is_dated():
+    from datetime import date
+
+    import pandas as pd
+
+    from desk.evidence.builders import profile_document, results_document
+    from desk.market.universe import get_stock
+
+    stock = get_stock("HDFCBANK.NS")
+    income = pd.DataFrame({pd.Timestamp("2025-06-30"): [1.0e11]}, index=["Net Income"])
+    old = results_document(stock, income, today=date(2026, 12, 9))
+    assert "about 17 months old" in old.text and old.flags
+    fresh = results_document(stock, income, today=date(2025, 8, 15))
+    assert "months old" not in fresh.text and not fresh.flags
+    profile = profile_document(stock, {"trailingPE": 18.9}, today=date(2026, 12, 9))
+    assert profile.published_at == "2026-12-09" and "fetched on 2026-12-09" in profile.text
+
+
+def test_near_verbatim_quote_keeps_the_real_passage_for_highlighting():
+    c = claim("It returned 3.10% in 20 days.", "Test Co last close Rs 1,234.50 on 2026-12-09. 20-day return +3.10% vs")
+    assert c.verified and c.match.startswith("test co last close") and c.match in "test co last close rs 1234.50 on 2026-12-09. 20-day return +3.10% versus nifty 50 +1.20"
+
+
+def test_stitched_quote_passes_only_when_every_piece_is_verbatim():
+    assert claim("It closed at 1234.50 and returned 3.10%.", "last close Rs 1,234.50 ... 20-day return +3.10% versus NIFTY 50").verified
+    assert claim("It returned 3.10% after closing at 1234.50.",
+                 "20-day return +3.10% versus NIFTY 50 +1.20%. Test Co last close Rs 1,234.50 on 2026-12-09").verified
+    assert not claim("It returned 3.10%.", "20-day return +3.10% ... profit jumped 40% this quarter").verified
+    # a number living only in a piece too short to check cannot support the claim
+    assert not claim("Sales hit 99 crore and it returned 3.10%.", "Rs 99 ... 20-day return +3.10% versus NIFTY 50").verified

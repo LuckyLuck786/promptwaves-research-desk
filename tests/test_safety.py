@@ -96,3 +96,10 @@ def test_guardrails_remove_promises_and_keep_the_rest():
     text, removed = enforce("Deposits grew 15%. Returns are guaranteed. Rates may rise.")
     assert text == "Deposits grew 15%. Rates may rise."
     assert removed == ["Returns are guaranteed."]
+
+
+def test_every_tense_of_a_regulator_probe_is_held_from_one_outlet():
+    for text in ("SEBI probing HDFC Bank over disclosure lapses, sources say",
+                 "HDFC Bank probed by regulator", "HDFC Bank under SEBI scrutiny over loan book"):
+        d = feed_doc("FD-9", text, "Reuters", "https://www.reuters.com/x")
+        assert screen(d, [d], NAMES).verdict == Verdict.HELD, text
