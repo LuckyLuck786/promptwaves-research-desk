@@ -1,0 +1,8 @@
+{
+  "name": "signal-desk-web",
+  "private": true,
+  "description": "Browser modules of Signal Desk. No dependencies; tests use Node's built-in runner.",
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": { "test": "node --test tests/web/*.test.js" }
+}

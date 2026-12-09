@@ -55,6 +55,11 @@ a { color: var(--accent); }
 .form label { font-size: 13px; font-weight: 600; margin-top: 6px; }
 .form input, .form select, .form textarea { font: inherit; font-size: 14px; padding: 6px 8px; border: 1px solid var(--field-line); border-radius: var(--radius); background: #fff; color: var(--ink); width: 100%; }
 .form .btn { margin-top: 10px; justify-self: start; }
+.field-error { margin: 0; min-height: 0; font-size: 13px; color: var(--down); }
+.field-error:empty { display: none; }
+.form [aria-invalid="true"] { border-color: var(--down); border-width: 2px; }
+.samples { margin: 8px 0 4px; }
+.samples p { margin: 0 0 6px; }
 .feed-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
 .feed-list li { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; font-size: 13px; }
 .badge { display: inline-block; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; padding: 1px 6px; border: 1px solid currentColor; border-radius: var(--radius); }
@@ -86,7 +91,7 @@ details summary { cursor: pointer; font-size: 14px; }
 .kv div { border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; }
 .kv .k { font-size: 12px; color: var(--muted); display: block; }
 .kv .v { font-family: var(--mono); font-size: 16px; }
-.lang { display: flex; gap: 6px; }
+.lang { display: flex; gap: 6px; flex-wrap: wrap; }
 .foot { padding: 8px 24px 24px; }
 .skel { background: #e7e3d8; border-radius: var(--radius); height: 14px; margin: 8px 0; }
 .skel.lg { height: 72px; }
@@ -98,3 +103,12 @@ details summary { cursor: pointer; font-size: 14px; }
   .debate { grid-template-columns: 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; } }
+/* Windows high-contrast and other forced-colour modes drop background colours, so state that relies on
+   them gets a border or a system colour instead. */
+@media (forced-colors: active) {
+  .skel { border: 1px solid CanvasText; }
+  .watch tr.selected td { outline: 2px solid Highlight; }
+  .btn[aria-pressed="true"] { border-width: 3px; }
+  mark { background: Highlight; color: HighlightText; }
+  .form [aria-invalid="true"] { border-style: dashed; }
+}

@@ -7,7 +7,7 @@
   <meta name="description" content="A multi-agent AI research desk for Indian stocks that cites every claim, rejects manipulation and explains in plain language. Education only.">
   <link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/static/styles.css">
-  <script src="/static/app.js" defer></script>
+  <script type="module" src="/static/js/main.js"></script>
 </head>
 <body>
   <a class="skip" href="#analysis">Skip to analysis</a>
@@ -45,17 +45,24 @@
     <aside class="panel" aria-labelledby="feed-h">
       <h2 id="feed-h">Live feed</h2>
       <p class="muted small">Add news, a rumour or a document. The desk screens it before any agent sees it. Re-run an analysis to use it.</p>
+      <div class="samples" role="group" aria-labelledby="samples-h">
+        <p id="samples-h" class="small"><strong>Try a Market Shock:</strong> a sample fills the form; you still choose to add it.</p>
+        <div id="samples" class="row"></div>
+      </div>
       <form id="feed-form" class="form" novalidate>
         <label for="f-ticker">Applies to</label>
         <select id="f-ticker" name="ticker"></select>
         <label for="f-title">Headline <span class="muted">(required)</span></label>
-        <input id="f-title" name="title" required minlength="3" maxlength="200" autocomplete="off">
+        <input id="f-title" name="title" required minlength="3" maxlength="200" autocomplete="off" aria-describedby="f-title-error">
+        <p id="f-title-error" class="field-error"></p>
         <label for="f-body">Details <span class="muted">(optional)</span></label>
         <textarea id="f-body" name="body" rows="4" maxlength="4000"></textarea>
         <label for="f-source">Source name <span class="muted">(required)</span></label>
-        <input id="f-source" name="source_name" required maxlength="120" placeholder="e.g. Reserve Bank of India" autocomplete="off">
+        <input id="f-source" name="source_name" required maxlength="120" placeholder="e.g. Reserve Bank of India" autocomplete="off" aria-describedby="f-source-error">
+        <p id="f-source-error" class="field-error"></p>
         <label for="f-url">Source link <span class="muted">(optional)</span></label>
-        <input id="f-url" name="url" type="url" maxlength="500" placeholder="https://" autocomplete="off">
+        <input id="f-url" name="url" type="url" maxlength="500" placeholder="https://" autocomplete="off" aria-describedby="f-url-error">
+        <p id="f-url-error" class="field-error"></p>
         <button class="btn" type="submit">Add to feed</button>
         <p id="feed-status" class="status" role="status" aria-live="polite"></p>
       </form>
