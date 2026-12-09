@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import time
 from dataclasses import asdict, dataclass, field
@@ -24,6 +25,7 @@ GROQ = "groq"
 GEMINI = "gemini"
 GPT_OSS_PREFIX = "openai/gpt-oss"
 JSON_BLOCK = re.compile(r"\{.*\}", re.DOTALL)
+log = logging.getLogger(__name__)
 
 
 class LLMError(RuntimeError):
@@ -153,16 +155,18 @@ class LLMRouter:
                 return parse_json(text), usage
             except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError, LLMError,
                     json.JSONDecodeError) as exc:
+                # Provider error bodies carry account details, so they go to the server log only.
                 detail = (f"HTTP {exc.response.status_code} {exc.response.text[:160]}"
                           if isinstance(exc, httpx.HTTPStatusError) else str(exc) or type(exc).__name__)
-                errors.append(f"{model}: {detail}")
-                skipped.append(f"{model} {_short(exc)}")
+                log.warning("%s: %s failed: %s", role, model, detail)
+                errors.append(f"{model} {_short(exc)}")
+                skipped.append(errors[-1])
                 if rest := cooldown_for(exc):
                     self._resting[model] = time.monotonic() + rest
                 if isinstance(exc, httpx.TimeoutException) and model != lead_model:
                     # A timeout usually means the whole provider is congested, so try the other one next.
                     pending.sort(key=lambda attempt: attempt[0] == provider)
-        raise LLMError(f"All models failed for {role}: " + " | ".join(errors))
+        raise LLMError(f"All models failed for {role}: " + ", ".join(errors))
 
     async def _call(self, provider: str, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
         """One model call. A rate limit with a short retry-after is waited out once rather than failing over."""

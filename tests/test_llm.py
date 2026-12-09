@@ -2,9 +2,10 @@ import asyncio
 import json
 
 import httpx
+import pytest
 
 from desk.config import Settings
-from desk.research.llm import GEMINI, GROQ, LLMRouter
+from desk.research.llm import GEMINI, GROQ, LLMError, LLMRouter
 
 SETTINGS = Settings(groq_api_key="g", gemini_api_key="m", groq_model="gq", gemini_model="gm", judge_model="gj")
 OK_GROQ = {"choices": [{"message": {"content": '{"ok": true}'}}], "usage": {"prompt_tokens": 5, "completion_tokens": 2}}
@@ -52,6 +53,15 @@ def test_a_lead_model_timeout_still_falls_back_within_its_provider():
     r, calls = router({"gj": [httpx.ReadTimeout("slow")], "gm": [httpx.Response(200, json=OK_GEMINI)]})
     _, usage = run(r, GEMINI, lead="gj")
     assert [m for m, _ in calls] == ["gj", "gm"] and usage.provider == GEMINI
+
+
+def test_failure_message_names_the_problem_without_the_provider_body():
+    limited = httpx.Response(429, json={"error": {"message": "Rate limit reached in organization org_123"}})
+    r, _ = router({"gq": [limited], "gm": [limited]})
+    with pytest.raises(LLMError) as failure:
+        run(r, GROQ)
+    assert str(failure.value).startswith("All models failed for judge: gq rate limited (HTTP 429), ")
+    assert "org_123" not in str(failure.value)
 
 
 def test_short_rate_limit_is_waited_out_on_the_same_model():
