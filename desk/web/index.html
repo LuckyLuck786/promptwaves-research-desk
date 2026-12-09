@@ -30,17 +30,41 @@
       </table>
     </section>
 
-    <section class="panel" id="analysis" aria-labelledby="analysis-h" tabindex="-1">
-      <div class="row between">
-        <div>
-          <h2 id="analysis-h">Select a stock</h2>
-          <p id="analysis-sub" class="muted small"></p>
+    <div class="main-col">
+      <section class="panel" id="analysis" aria-labelledby="analysis-h" tabindex="-1">
+        <div class="row between">
+          <div>
+            <h2 id="analysis-h">Select a stock</h2>
+            <p id="analysis-sub" class="muted small"></p>
+          </div>
+          <button id="run" class="btn primary" type="button" disabled>Run analysis</button>
         </div>
-        <button id="run" class="btn primary" type="button" disabled>Run analysis</button>
-      </div>
-      <p id="status" class="status" role="status" aria-live="polite"></p>
-      <div id="report"></div>
-    </section>
+        <p id="status" class="status" role="status" aria-live="polite"></p>
+        <div id="report">
+          <div class="intro">
+            <p>Pick a stock from the watchlist to see its latest forecast, or run a new analysis. Each run:</p>
+            <ol class="steps">
+              <li><strong>Screens the evidence.</strong> Prices, results and news are checked for source trust, rumours and hidden instructions before any agent reads them.</li>
+              <li><strong>Holds a debate.</strong> A bull, a bear and a skeptic argue from quoted passages. A claim whose quote or numbers are not in its source is thrown away.</li>
+              <li><strong>Computes the forecast in code.</strong> A judge weighs the verified claims; the probability comes from the stock's base rate and capped shifts, shown with its track record and cost.</li>
+              <li><strong>Explains it simply.</strong> In English, Hindi, Bengali, Marathi, Tamil or Telugu, and read aloud on request.</li>
+            </ol>
+            <p class="muted small">To see how the desk treats a real shock, a rumour and a poisoned document, try the Market Shock samples in the Live feed.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="panel" aria-labelledby="pf-h">
+        <div class="row between">
+          <div>
+            <h2 id="pf-h">Paper portfolio</h2>
+            <p class="muted small">Rs 10,00,000 of paper money, sized by forecast edge over volatility, inside hard risk limits.</p>
+          </div>
+          <button id="pf-refresh" class="btn" type="button">Rebuild portfolio</button>
+        </div>
+        <div id="portfolio"></div>
+      </section>
+    </div>
 
     <aside class="panel" aria-labelledby="feed-h">
       <h2 id="feed-h">Live feed</h2>
@@ -69,17 +93,6 @@
       <h3>Feed items</h3>
       <ul id="feed-list" class="feed-list"></ul>
     </aside>
-
-    <section class="panel wide" aria-labelledby="pf-h">
-      <div class="row between">
-        <div>
-          <h2 id="pf-h">Paper portfolio</h2>
-          <p class="muted small">Rs 10,00,000 of paper money, sized by forecast edge over volatility, inside hard risk limits.</p>
-        </div>
-        <button id="pf-refresh" class="btn" type="button">Rebuild portfolio</button>
-      </div>
-      <div id="portfolio"></div>
-    </section>
   </main>
 
   <dialog id="doc-dialog" aria-labelledby="doc-title">

@@ -48,6 +48,6 @@ export function docItem(d) {
     {},
     el("div", { class: "row between" }, el("strong", { text: `${d.id}: ${d.title}` }), badge(d.verdict)),
     el("div", { class: "small muted", text: `${d.source_name}${d.url ? ` · ${d.url}` : ""} · trust: ${d.trust}` }),
-    el("ul", { class: "small" }, d.flags.map((x) => el("li", { text: x }))),
+    el("ul", { class: "small flags" }, d.flags.map((x) => el("li", { text: x }))),
   );
 }
