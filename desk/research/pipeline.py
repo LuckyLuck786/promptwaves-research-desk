@@ -14,6 +14,7 @@ from typing import Any
 from desk.config import BENCHMARK_NAME, BENCHMARK_TICKER, FEED_MAX_ITEMS, REUSE_UNCHANGED_SECONDS
 from desk.evidence.builders import news_documents, price_document, profile_document, results_document
 from desk.evidence.models import Document, Verdict
+from desk.evidence.sentiment import sentiment_document
 from desk.evidence.sources import classify
 from desk.market.prices import Market
 from desk.market.stats import PriceStats, price_stats
@@ -31,6 +32,7 @@ DIRECTIONS = {"up": 1, "down": -1}
 
 
 class FeedFullError(RuntimeError):
+    """Raised when the live feed holds the maximum number of items."""
     pass
 
 
@@ -39,6 +41,8 @@ def _now() -> str:
 
 
 class Desk:
+    """The research desk: screens evidence, runs the debate and keeps results in memory."""
+
     def __init__(self, market: Market, llm: LLMRouter | None) -> None:
         self.market = market
         self.llm = llm
@@ -54,6 +58,7 @@ class Desk:
         return price_stats(closes[ticker], closes[BENCHMARK_TICKER])
 
     async def watchlist(self) -> list[dict[str, Any]]:
+        """Price, base rate and latest forecast for every watchlist stock."""
         closes = await asyncio.to_thread(self.market.closes)
         rows = []
         for s in WATCHLIST:
@@ -102,6 +107,7 @@ class Desk:
         return pool
 
     async def add_feed_item(self, title: str, body: str, source_name: str, url: str | None, ticker: str) -> Document:
+        """Add an item to the live feed and screen it straight away."""
         if len(self.feed) >= FEED_MAX_ITEMS:
             raise FeedFullError(f"Feed holds at most {FEED_MAX_ITEMS} items.")
         if ticker != MARKET_WIDE:
@@ -118,6 +124,7 @@ class Desk:
         return await self.screen_feed_item(doc.id)
 
     async def screen_feed_item(self, doc_id: str) -> Document:
+        """Re-screen one feed item against the current evidence for its stock."""
         doc = next(d for d, _ in self.feed if d.id == doc_id)
         target = WATCHLIST[0].ticker if doc.ticker == MARKET_WIDE else doc.ticker
         stock = get_stock(target)
@@ -127,6 +134,7 @@ class Desk:
         return next(d for d in pool if d.id == doc_id)
 
     async def screened_feed(self) -> list[dict[str, Any]]:
+        """Every feed item with its current screening verdict."""
         return [(await self.screen_feed_item(d.id)).to_dict() for d, _ in list(self.feed)]
 
     # ---- analysis ----------------------------------------------------------
@@ -149,8 +157,8 @@ class Desk:
                 continue
             data, usage = reply
             usages.append(usage)
-            for raw in (data.get("claims") or [])[: agents.CLAIMS_PER_AGENT[1]]:
-                claims.append(verify(_claim(f"C{next(ids)}", role.name, raw, stance=role.name), docs))
+            claims.extend(verify(_claim(f"C{next(ids)}", role.name, raw, stance=role.name), docs)
+                          for raw in (data.get("claims") or [])[: agents.CLAIMS_PER_AGENT[1]])
         if not claims:
             raise LLMError("Every debate agent failed: " + "; ".join(warnings))
 
@@ -180,6 +188,7 @@ class Desk:
         return claims, rebuttals
 
     async def analyze(self, ticker: str) -> dict[str, Any]:
+        """Run the full research cycle for one stock and store the report."""
         llm = self._require_llm()
         stock = get_stock(ticker)
         stats = await self._stats(ticker)
@@ -190,6 +199,10 @@ class Desk:
         if previous and previous["evidence_fingerprint"] == fingerprint and _age_seconds(previous) < REUSE_UNCHANGED_SECONDS:
             return {**previous, "reused": True}
         accepted = [d for d in pool if d.verdict == Verdict.ACCEPTED]
+        tone = sentiment_document(stock, accepted)  # after screening, so rejected hype cannot sway it
+        if tone:
+            pool.append(tone)
+            accepted.append(tone)
         docs = {d.id: d for d in accepted}
         evidence = agents.evidence_block(accepted)
         usages: list[Usage] = []
@@ -287,6 +300,7 @@ class Desk:
         return out
 
     async def explain(self, ticker: str, lang: str) -> dict[str, Any]:
+        """Plain-language explanation of the stored report in the given language."""
         report = self.results.get(ticker)
         if report is None:
             raise KeyError(f"Run an analysis for {ticker} first.")
