@@ -22,6 +22,7 @@ RETRY_AFTER_MAX_SECONDS = 20.0  # wait this long at most for a rate limit to res
 BUSY_COOLDOWN_SECONDS = 60.0  # skip an overloaded or timed-out model for this long
 MAX_COOLDOWN_SECONDS = 3600.0  # re-check an exhausted or disabled model at least hourly
 LLM_TEMPERATURE = 0.2
+REUSE_UNCHANGED_SECONDS = 1800  # same evidence within this window returns the stored analysis, no model calls
 
 # --- Market data -----------------------------------------------------------
 BENCHMARK_TICKER = "^NSEI"

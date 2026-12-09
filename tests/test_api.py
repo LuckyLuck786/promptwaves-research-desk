@@ -51,6 +51,10 @@ def test_full_analysis_with_market_shocks(client, llm):
     assert verdicts == ["accepted", "rejected", "rejected"]
 
     first = client.post("/api/analyze/HDFCBANK.NS").json()
+    calls = len(llm.prompts)
+    again = client.post("/api/analyze/HDFCBANK.NS").json()
+    assert again["reused"] and len(llm.prompts) == calls  # unchanged evidence costs no model calls
+    assert again["generated_at"] == first["generated_at"] and not first["reused"]
     p = first["forecast"]["probability"]
     assert PROBABILITY_FLOOR <= p <= PROBABILITY_CEILING
     assert first["counts"]["verified"] < first["counts"]["claims"]  # the invented bear claim is discarded
@@ -63,7 +67,7 @@ def test_full_analysis_with_market_shocks(client, llm):
     client.post("/api/feed", json={"title": "Bank deposits rise in November", "source_name": "Reuters",
                                    "url": "https://www.reuters.com/x", "ticker": "HDFCBANK.NS"})
     second = client.post("/api/analyze/HDFCBANK.NS").json()
-    assert second["previous_probability"] == p and second["what_changed"]
+    assert second["previous_probability"] == p and second["what_changed"] and not second["reused"]
 
     hi = client.get("/api/explain/HDFCBANK.NS?lang=hi")
     assert hi.status_code == 200 and hi.json()["summary"]

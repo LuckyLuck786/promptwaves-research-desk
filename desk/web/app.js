@@ -127,6 +127,7 @@ function renderReport(r) {
       el("p", { class: "small muted", text: `Starting point: historical base rate ${pct(f.base_rate)} (beat the index in ${r.price.base_rate_wins} of ${r.price.base_rate_windows} past 20-day windows, pulled toward 50%). Evidence moved it to ${pct(f.probability)}.` }),
       el("p", { class: "small muted", text: `Made ${f.made_on}. Resolves ${f.resolves_on}: check whether ${r.symbol} beat the NIFTY 50 by then.` }),
       r.previous_probability !== null ? el("p", { class: "small", text: `Previous run: ${pct(r.previous_probability)}. Now: ${pct(f.probability)}.` }) : null,
+      r.reused ? el("p", { class: "small", text: `No evidence has changed since this analysis was made at ${new Date(r.generated_at).toLocaleTimeString()}, so it is shown again without new model calls.` }) : null,
     )));
 
   if (r.what_changed) parts.push(el("div", { class: "box", role: "note" }, el("h3", { text: "What changed since the last run" }), el("p", { text: r.what_changed })));

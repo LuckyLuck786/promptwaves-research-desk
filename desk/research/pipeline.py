@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import itertools
+import json
 from dataclasses import replace
 from datetime import datetime, timezone
 from typing import Any
 
-from desk.config import BENCHMARK_NAME, BENCHMARK_TICKER, FEED_MAX_ITEMS
+from desk.config import BENCHMARK_NAME, BENCHMARK_TICKER, FEED_MAX_ITEMS, REUSE_UNCHANGED_SECONDS
 from desk.evidence.builders import news_documents, price_document, profile_document, results_document
 from desk.evidence.models import Document, Verdict
 from desk.evidence.sources import classify
@@ -179,6 +181,10 @@ class Desk:
         stats = await self._stats(ticker)
         company, warnings = await self._company_documents(stock, stats)
         pool = self._screen_pool(stock, company, self._feed_for(ticker), stats)
+        fingerprint = _fingerprint(pool)
+        previous = self.results.get(ticker)
+        if previous and previous["evidence_fingerprint"] == fingerprint and _age_seconds(previous) < REUSE_UNCHANGED_SECONDS:
+            return {**previous, "reused": True}
         accepted = [d for d in pool if d.verdict == Verdict.ACCEPTED]
         docs = {d.id: d for d in accepted}
         evidence = agents.evidence_block(accepted)
@@ -188,7 +194,6 @@ class Desk:
         verified = [c for c in claims if c.verified]
         by_id = {c.id: c for c in verified + [r for r in rebuttals if r.verified]}
 
-        previous = self.results.get(ticker)
         seen = set(previous["evidence_ids"]) if previous else set()
         new_items = [d for d in pool if d.kind == "feed" and d.id not in seen] if previous else []
         screening_notes = [f"{d.id}: {d.verdict.value} ({d.flags[-1]})" + (f' titled "{d.title}"' if d.verdict == Verdict.HELD else "")
@@ -228,6 +233,7 @@ class Desk:
             "key_risks": [enforce(str(r))[0] for r in (judge.get("key_risks") or [])][:5],
             "claims": [c.to_dict() for c in claims], "rebuttals": [r.to_dict() for r in rebuttals],
             "evidence": [d.to_dict() for d in pool], "evidence_ids": [d.id for d in pool],
+            "evidence_fingerprint": fingerprint, "reused": False,
             "counts": {
                 "documents": len(pool), "accepted": len(accepted),
                 "held": sum(d.verdict == Verdict.HELD for d in pool),
@@ -280,6 +286,16 @@ class Desk:
             report["explanations"][lang] = await self._explain(self._require_llm(), report, lang, usages)
             report["usage"] += [u.to_dict() for u in usages]
         return report["explanations"][lang]
+
+
+def _fingerprint(pool: list[Document]) -> str:
+    """Identifies the exact evidence an analysis saw: every document's text and screening verdict."""
+    state = [(d.id, d.verdict.value, d.published_at, d.text) for d in pool]
+    return hashlib.sha256(json.dumps(state).encode()).hexdigest()
+
+
+def _age_seconds(report: dict[str, Any]) -> float:
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(report["generated_at"])).total_seconds()
 
 
 def _int(value: Any, default: int) -> int:
