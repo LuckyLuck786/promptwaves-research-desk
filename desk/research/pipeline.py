@@ -225,6 +225,7 @@ class Desk:
             factors.setdefault(claim.id, Factor(
                 claim_id=claim.id, direction=direction, weight=_int(f.get("weight"), 1),
                 trust=docs[claim.doc_id].trust, why=str(f.get("why", ""))[:300]))
+        _weigh_live_items(factors, by_id, docs, warnings)
         forecast = make_forecast(ticker, stock.symbol, br.shrunk, list(factors.values()))
 
         thesis, removed = enforce(str(judge.get("thesis", "")))
@@ -304,6 +305,21 @@ def _fingerprint(pool: list[Document]) -> str:
 
 def _age_seconds(report: dict[str, Any]) -> float:
     return (datetime.now(timezone.utc) - datetime.fromisoformat(report["generated_at"])).total_seconds()
+
+
+def _weigh_live_items(factors: dict[str, Factor], claims: dict[str, Claim], docs: dict[str, Document],
+                      warnings: list[str]) -> None:
+    """Every accepted live-feed item an analyst cited must count: add its strongest claim if the judge skipped it."""
+    weighed = {claims[f.claim_id].doc_id for f in factors.values()}
+    for claim in sorted(claims.values(), key=lambda c: -c.strength):
+        doc = docs[claim.doc_id]
+        if doc.kind != "feed" or doc.id in weighed:
+            continue
+        direction = 1 if claim.agent == agents.BULL.name else -1  # the bear and the risk analyst argue against
+        factors[claim.id] = Factor(claim_id=claim.id, direction=direction, weight=claim.strength, trust=doc.trust,
+                                   why="Live feed item the judge did not weigh; counted at the analyst's own strength.")
+        weighed.add(doc.id)
+        warnings.append(f"Judge skipped live feed item {doc.id}; the desk counted claim {claim.id} for it")
 
 
 def _words(text: str) -> str:

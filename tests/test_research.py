@@ -10,6 +10,7 @@ from desk.portfolio.risk import build_portfolio, max_drawdown
 from desk.research.citations import Claim, verify
 from desk.research.forecast import Factor, combine
 from desk.research.pipeline import Desk
+from tests.conftest import DOC as DOC_TAG
 from tests.conftest import FakeLLM
 
 DOC = Document(id="PX-TEST", ticker="TEST.NS", title="t", kind="price_stats", source_name="data", url=None,
@@ -169,3 +170,28 @@ def test_what_changed_is_filled_in_when_the_judge_leaves_it_empty(market):
     second = asyncio.run(desk.analyze("HDFCBANK.NS"))
     assert second["what_changed"].startswith("New since the last run: FD-1 (accepted)")
     assert "The forecast moved from" in second["what_changed"]
+
+
+class FeedCitingLLM(FakeLLM):
+    """The bear cites the live feed item, but the judge only weighs C1."""
+
+    async def json(self, role, prefer, system, user, lead_model=None):
+        data, usage = await super().json(role, prefer, system, user, lead_model)
+        feed = next((m["id"] for m in DOC_TAG.finditer(user) if m["id"].startswith("FD-")), None)
+        if role == "bear" and feed:
+            data["claims"] = [{"claim": "The regulator raised rates.", "doc_id": feed,
+                               "quote": "RBI raises repo rate by 50 basis points", "strength": 3}]
+        if role == "judge":
+            data["factors"] = data["factors"][:1]
+        return data, usage
+
+
+def test_a_cited_live_feed_item_always_counts_in_the_forecast(market):
+    desk = Desk(market, FeedCitingLLM())
+    asyncio.run(desk.add_feed_item("RBI raises repo rate by 50 basis points", "", "RBI", "https://rbi.org.in/x", "MARKET"))
+    report = asyncio.run(desk.analyze("HDFCBANK.NS"))
+    feed_claims = [c for c in report["claims"] if c["doc_id"] == "FD-1" and c["verified"]]
+    assert feed_claims
+    factor = next(f for f in report["forecast"]["factors"] if f["claim_id"] == feed_claims[0]["id"])
+    assert factor["direction"] == -1 and factor["weight"] == 3
+    assert any("Judge skipped live feed item FD-1" in w for w in report["warnings"])
