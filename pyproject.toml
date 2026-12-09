@@ -31,3 +31,5 @@ ignore = ["E501"]  # long prompt strings read better unwrapped
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# Starlette deprecates its httpx-based TestClient; that is a dependency notice, not a project issue.
+filterwarnings = ["ignore:Using `httpx` with `starlette.testclient` is deprecated"]

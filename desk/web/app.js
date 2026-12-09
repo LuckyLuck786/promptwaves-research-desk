@@ -37,7 +37,8 @@ const pct = (x, digits = 0) => `${(x * 100).toFixed(digits)}%`;
 const signed = (x, digits = 2) => `${x > 0 ? "+" : ""}${x.toFixed(digits)}`;
 const inr = (x) => `Rs ${Number(x).toLocaleString("en-IN", { maximumFractionDigits: 0 })}`;
 const tone = (x) => (x > 0 ? "up" : x < 0 ? "down" : "");
-const skeleton = (...widths) => el("div", { "aria-hidden": "true" }, widths.map((w) => el("div", { class: `skel ${w}` })));
+const skeleton = (...widths) => el("div", { role: "status" }, el("span", { class: "sr-only", text: "Loading" }),
+  el("div", { "aria-hidden": "true" }, widths.map((w) => el("div", { class: `skel ${w}` }))));
 const badge = (value, extra = "") => el("span", { class: `badge ${extra || value}`, text: value });
 
 function setStatus(id, message, isError = false) {
@@ -133,10 +134,13 @@ function renderReport(r) {
   if (r.what_changed) parts.push(el("div", { class: "box", role: "note" }, el("h3", { text: "What changed since the last run" }), el("p", { text: r.what_changed })));
 
   const explainBox = el("div", { class: "box" });
-  const renderExplain = (x) => explainBox.replaceChildren(
+  // lang marks the model's text so screen readers read Hindi with a Hindi voice.
+  const renderExplain = (x, lang = explainBox.dataset.lang) => explainBox.replaceChildren(
     el("div", { class: "row between" }, el("h3", { text: "In plain language" }), langButtons()),
-    el("p", { text: x.summary }), el("p", {}, el("strong", { text: "What the number means: " }), x.what_the_number_means),
-    el("p", {}, el("strong", { text: "Watch out: " }), x.watch_out), el("p", { class: "small muted", text: x.disclosure }));
+    el("p", { text: x.summary, lang }),
+    el("p", {}, el("strong", { text: "What the number means: " }), el("span", { lang, text: x.what_the_number_means })),
+    el("p", {}, el("strong", { text: "Watch out: " }), el("span", { lang, text: x.watch_out })),
+    el("p", { class: "small muted", text: x.disclosure }));
   const langButtons = () => el("div", { class: "lang", role: "group", "aria-label": "Explanation language" },
     ...[["en", "English"], ["hi", "हिन्दी"]].map(([code, label]) => el("button", {
       class: "btn small", type: "button", text: label, lang: code, "aria-pressed": String(explainBox.dataset.lang === code),
