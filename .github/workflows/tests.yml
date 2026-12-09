@@ -17,11 +17,18 @@ jobs:
         with:
           version: "0.13.7"
       - run: uv sync --frozen
-      - name: Lint (ruff, including bandit security rules and docstrings)
+      - name: Lint (ruff, including bandit security rules, docstrings and complexity)
         run: uv run ruff check desk tests
+      - name: Format check (ruff)
+        run: uv run ruff format --check desk tests
       - name: Audit locked dependencies for known vulnerabilities (pip-audit)
         run: |
           uv export --frozen --no-dev --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
           uvx pip-audit==2.9.0 -r "$RUNNER_TEMP/requirements.txt" --disable-pip
       - name: Tests with coverage (fails below 95%)
         run: uv run pytest -q --cov=desk --cov-report=term-missing --cov-fail-under=95
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: "24"
+      - name: Browser module tests (Node's built-in runner, no packages)
+        run: node --test tests/web/*.test.js
