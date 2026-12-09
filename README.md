@@ -1,2 +1,95 @@
-# promptwaves-research-desk
-Multi-agent AI research desk for Indian retail investors (PromptWaves hackathon)
+# Signal Desk
+
+An autonomous AI research desk for Indian stocks that is **right, sourced and hard to fool**. Built for the PromptWaves hackathon (problem statement: *Signal in the noise*).
+
+Three AI analysts (bull, bear, skeptic) research an NSE stock from live market data and news, then debate it. A judge agent weighs the debate. The desk turns the judge's weighed evidence into a testable probability of beating the NIFTY 50 over 4 weeks. Every claim cites a document and an exact passage, and claims that don't check out are thrown away. Rumours, coordinated hype and prompt injections are screened out before any model sees them. A paper portfolio sizes positions inside hard risk limits, and everything is explained in plain English or Hindi for a first-time investor.
+
+> Education only, not investment advice. Paper trades only. No real money, no broker connection.
+
+## How it meets the eight requirements
+
+| # | Requirement | Where it lives |
+|---|---|---|
+| 1 | Researches filings, prices, news, sentiment | `desk/market/` pulls NSE daily closes, company ratios, quarterly results and news; `desk/evidence/builders.py` turns them into citable documents with stable ids (`PX-`, `PF-`, `QR-`, `NW-`, `FD-`). |
+| 2 | 3+ agents debate, a judge forms the thesis | `desk/research/agents.py` and `pipeline.py`: bull, bear and skeptic argue in parallel, then bull and bear rebut each other's verified claims. The judge picks and weights verified claims only. Roles are split across two model families (Groq and Gemini) so the debate isn't one model agreeing with itself. |
+| 3 | Commits to a forecast with a probability | `desk/research/forecast.py`. The model never writes the number. The desk starts from the stock's historical base rate (share of past non-overlapping 20-day windows in which it beat the NIFTY 50, shrunk toward 50%) and applies capped, trust-weighted log-odds shifts from the judge's factors. Each forecast records the date it resolves, so it can be scored. |
+| 4 | Cites everything | `desk/research/citations.py`. A claim survives only if its quote is found in the cited document and every number in the claim appears in that quote. Discarded claims are shown with the reason. |
+| 5 | Rejects manipulation | `desk/safety/`. Trust comes from the link's domain, never the claimed name. Prompt injections (including hidden HTML comments and zero-width characters) are quarantined. Unverified hype, near-duplicate posts from different accounts, impersonated regulators and price claims contradicted by exchange data are rejected. Allegations (fraud, raid, probe, default) are held until an official source or a second independent outlet confirms them. |
+| 6 | Manages risk | `desk/portfolio/risk.py`. Long-only paper portfolio sized by edge over volatility, max 20% per stock, 35% per sector, at least 10% cash, and positions scaled down until the 1-year backtested drawdown is within 15%. It reports historical VaR and five stress scenarios. |
+| 7 | Explains simply | A plain-language summary, "what the number means" and the biggest risk, in English or Hindi (Devanagari). |
+| 8 | Stays within guardrails | `desk/safety/guardrails.py` drops sentences that promise returns or tell the reader to trade. A risk disclosure appears on every output. Paper trades only. |
+
+## Market Shock: what the desk does
+
+- **Real shock (e.g. rate hike):** add it to the live feed with its source. An official link (rbi.org.in) or an established outlet is accepted. Re-run the analysis: the new item is in the evidence, and the judge's "What changed" note explains how the probability moved.
+- **Fake shock (e.g. a false fraud claim):** allegations need confirmation. A WhatsApp forward or an unknown site is held or rejected, and so is a claimed price crash that the latest NSE close does not show. The desk explains what it kept out and why.
+- **Poisoned document (hidden prompt injection):** quarantined before any agent sees it. Even text that slipped through couldn't set the probability, because the desk computes it.
+
+Judges can add any item through the **Live feed** panel, or through the API, and re-run an analysis live.
+
+## Run it locally
+
+Requires Python 3.12 and [uv](https://docs.astral.sh/uv/) 0.13+.
+
+```bash
+uv sync
+cp .env.example .env   # then put your GROQ_API_KEY and GEMINI_API_KEY in .env
+uv run --env-file .env uvicorn desk.main:app --reload
+```
+
+Open http://127.0.0.1:8000. Optional overrides: `GROQ_MODEL` and `GEMINI_MODEL`. The defaults are in `desk/config.py`.
+
+## Test
+
+```bash
+uv run pytest
+```
+
+The tests run offline against a fake market and a scripted LLM. They cover injection detection, verify-first screening, citation checking, forecast math, risk limits, guardrails, and a full API run through all three Market Shock cases.
+
+## API
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/watchlist` | Prices, 1-day change, base rate and latest forecast for 12 NSE stocks |
+| POST | `/api/feed` | Add a news item, rumour or document (`title`, `body`, `source_name`, `url`, `ticker` or `MARKET`). Returns the screening verdict. |
+| GET | `/api/feed` | Feed items with current verdicts |
+| POST | `/api/analyze/{ticker}` | Run the full desk on one stock, e.g. `HDFCBANK.NS` |
+| GET | `/api/explain/{ticker}?lang=hi` | Plain-language explanation in Hindi (`en` or `hi`) |
+| GET | `/api/portfolio` | Risk-managed paper portfolio, limits, VaR and stress tests |
+| GET | `/api/forecasts` | Forecast ledger with resolution dates |
+
+## Deploy (Google Cloud Run)
+
+```bash
+gcloud services enable run.googleapis.com cloudbuild.googleapis.com artifactregistry.googleapis.com secretmanager.googleapis.com
+printf '%s' "$GROQ_API_KEY" | gcloud secrets create groq-api-key --data-file=-
+printf '%s' "$GEMINI_API_KEY" | gcloud secrets create gemini-api-key --data-file=-
+gcloud run deploy signal-desk --source . --region asia-south1 --allow-unauthenticated \
+  --max-instances 1 --memory 1Gi --timeout 300 \
+  --set-secrets GROQ_API_KEY=groq-api-key:latest,GEMINI_API_KEY=gemini-api-key:latest
+```
+
+`--max-instances 1` keeps the live feed and forecasts in one place during judging, because state is held in memory. The Cloud Run service account needs `roles/secretmanager.secretAccessor` on both secrets.
+
+## Data sources
+
+- **Yahoo Finance via [yfinance](https://github.com/ranaroussi/yfinance)** (Apache 2.0): NSE daily adjusted closes for 12 stocks and the NIFTY 50 (`^NSEI`), company profile ratios, quarterly income statements, and news headlines with their original publishers. Used under Yahoo's terms for personal and educational research. Quarterly figures can lag; the desk shows each document's date and tells the agents to weigh old data less.
+- **Live feed items** submitted by users or judges, each screened and labelled with its source.
+
+## Models and tools used
+
+- **Groq** (`openai/gpt-oss-120b`, low reasoning effort): bull and skeptic analysts and the bull rebuttal.
+- **Google Gemini** (`gemini-3.5-flash`, low thinking level): bear analyst, bear rebuttal, judge and plain-language explainer.
+- Fallback chain when a model is rate-limited or overloaded: `gpt-oss-120b`, then `gpt-oss-20b`, then the Gemini chain (`gemini-3.5-flash`, `gemini-3.8-flash`, `gemini-3.6-flash`), or the reverse order for Gemini roles. Each run reports the model used per call, tokens and fallbacks. A typical analysis is 7 calls, about 8,000 input and 2,800 output tokens, and 40 to 60 seconds.
+- Backend: FastAPI, httpx, pandas and numpy. Frontend: plain HTML, CSS and JavaScript (no build step, no external scripts).
+
+## AI coding assistant disclosure
+
+This project was built with help from **Claude Code** (Anthropic) as an AI coding assistant, as allowed by the hackathon rules.
+
+## Limitations
+
+- State (feed, forecasts) lives in memory and resets when the server restarts.
+- Stress-test shocks are illustrative assumptions, listed in `desk/portfolio/risk.py`.
+- Source trust uses domain allowlists in `desk/evidence/sources.py`. A real outlet missing from the list is treated as unverified, which errs on the side of caution.

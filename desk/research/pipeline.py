@@ -1,0 +1,303 @@
+"""The research desk: gather evidence, screen it, debate, verify citations, judge, forecast, explain."""
+
+from __future__ import annotations
+
+import asyncio
+import itertools
+from dataclasses import replace
+from datetime import datetime, timezone
+from typing import Any
+
+from desk.config import BENCHMARK_NAME, BENCHMARK_TICKER, FEED_MAX_ITEMS
+from desk.evidence.builders import news_documents, price_document, profile_document, results_document
+from desk.evidence.models import Document, Verdict
+from desk.evidence.sources import classify
+from desk.market.prices import Market
+from desk.market.stats import PriceStats, price_stats
+from desk.market.universe import MARKET_WIDE, WATCHLIST, Stock, get_stock
+from desk.research import agents
+from desk.research.citations import Claim, verify
+from desk.research.forecast import Factor, make_forecast
+from desk.research.llm import LLMError, LLMRouter, Usage
+from desk.safety.guardrails import DISCLOSURE, enforce
+from desk.safety.injection import clean_text
+from desk.safety.manipulation import screen
+
+LANGUAGES = {"en": "English", "hi": "Hindi (Devanagari script, simple everyday Hindi; keep company names and numbers as they are)"}
+DIRECTIONS = {"up": 1, "down": -1}
+
+
+class FeedFullError(RuntimeError):
+    pass
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+class Desk:
+    def __init__(self, market: Market, llm: LLMRouter | None) -> None:
+        self.market = market
+        self.llm = llm
+        self.feed: list[tuple[Document, str]] = []  # unscreened document + raw submitted text
+        self.results: dict[str, dict[str, Any]] = {}
+        self.ledger: list[dict[str, Any]] = []
+        self._ids = itertools.count(1)
+        self._lock = asyncio.Lock()
+
+    # ---- market data -------------------------------------------------------
+    async def _stats(self, ticker: str) -> PriceStats:
+        closes = await asyncio.to_thread(self.market.closes)
+        return price_stats(closes[ticker], closes[BENCHMARK_TICKER])
+
+    async def watchlist(self) -> list[dict[str, Any]]:
+        closes = await asyncio.to_thread(self.market.closes)
+        rows = []
+        for s in WATCHLIST:
+            st = price_stats(closes[s.ticker], closes[BENCHMARK_TICKER])
+            last = self.results.get(s.ticker)
+            rows.append({
+                "ticker": s.ticker, "symbol": s.symbol, "name": s.name, "sector": s.sector,
+                "last_close": round(st.last_close, 2), "last_date": st.last_date,
+                "change_1d_pct": round(st.change_1d_pct, 2), "return_20d_pct": round(st.return_20d_pct, 2),
+                "index_20d_pct": round(st.index_20d_pct, 2), "base_rate": round(st.base_rate.shrunk, 3),
+                "probability": last["forecast"]["probability"] if last else None,
+            })
+        return rows
+
+    async def _company_documents(self, stock: Stock, stats: PriceStats) -> tuple[list[Document], list[str]]:
+        fetched = await asyncio.gather(
+            asyncio.to_thread(self.market.profile, stock.ticker),
+            asyncio.to_thread(self.market.quarterly_income, stock.ticker),
+            asyncio.to_thread(self.market.news, stock.ticker),
+            return_exceptions=True,
+        )
+        warnings = [f"{label} unavailable: {type(r).__name__}: {r}"
+                    for label, r in zip(("Company profile", "Quarterly results", "News"), fetched)
+                    if isinstance(r, Exception)]
+        info, income, news = (None if isinstance(r, Exception) else r for r in fetched)
+        docs = [price_document(stock, stats)]
+        docs += [d for d in (profile_document(stock, info or {}), results_document(stock, income)) if d]
+        docs += news_documents(stock, news or [])
+        return docs, warnings
+
+    # ---- live feed ---------------------------------------------------------
+    def _feed_for(self, ticker: str) -> list[tuple[Document, str]]:
+        return [(d, raw) for d, raw in self.feed if d.ticker in (ticker, MARKET_WIDE)]
+
+    def _screen_pool(self, stock: Stock, company: list[Document], feed: list[tuple[Document, str]],
+                     stats: PriceStats) -> list[Document]:
+        """Screen copies so shared feed items are not mutated by one ticker's context."""
+        feed_docs = [replace(d, flags=list(d.flags)) for d, _ in feed]
+        pool = company + feed_docs
+        names = [stock.name, stock.symbol]
+        for d in company:
+            screen(d, pool, names, stats.change_1d_pct)
+        for d, (_, raw) in zip(feed_docs, feed):
+            market_wide = d.ticker == MARKET_WIDE
+            screen(d, pool, [] if market_wide else names, None if market_wide else stats.change_1d_pct, raw_text=raw)
+        return pool
+
+    async def add_feed_item(self, title: str, body: str, source_name: str, url: str | None, ticker: str) -> Document:
+        if len(self.feed) >= FEED_MAX_ITEMS:
+            raise FeedFullError(f"Feed holds at most {FEED_MAX_ITEMS} items.")
+        if ticker != MARKET_WIDE:
+            get_stock(ticker)
+        trust, flags = classify(source_name, url)
+        raw = f"{title}\n{body}"
+        doc = Document(
+            id=f"FD-{next(self._ids)}", ticker=ticker, title=clean_text(title) or "(untitled)",
+            text=clean_text(f"{title}. {body}"), source_name=clean_text(source_name) or "(unnamed)", url=url,
+            published_at=_now()[:10], kind="feed", trust=trust, flags=flags,
+        )
+        async with self._lock:
+            self.feed.append((doc, raw))
+        return await self.screen_feed_item(doc.id)
+
+    async def screen_feed_item(self, doc_id: str) -> Document:
+        doc = next(d for d, _ in self.feed if d.id == doc_id)
+        target = WATCHLIST[0].ticker if doc.ticker == MARKET_WIDE else doc.ticker
+        stock = get_stock(target)
+        stats = await self._stats(target)
+        company, _ = await self._company_documents(stock, stats) if doc.ticker != MARKET_WIDE else ([], [])
+        pool = self._screen_pool(stock, company, self._feed_for(target), stats)
+        return next(d for d in pool if d.id == doc_id)
+
+    async def screened_feed(self) -> list[dict[str, Any]]:
+        return [(await self.screen_feed_item(d.id)).to_dict() for d, _ in list(self.feed)]
+
+    # ---- analysis ----------------------------------------------------------
+    def _require_llm(self) -> LLMRouter:
+        if self.llm is None:
+            raise LLMError("No LLM configured. Set GROQ_API_KEY and/or GEMINI_API_KEY.")
+        return self.llm
+
+    async def _debate(self, llm: LLMRouter, stock: Stock, evidence: str, docs: dict[str, Document],
+                      usages: list[Usage], warnings: list[str]) -> tuple[list[Claim], list[Claim]]:
+        ids = itertools.count(1)
+        replies = await asyncio.gather(
+            *(llm.json(r.name, r.provider, *agents.debate_prompt(r, stock, evidence)) for r in agents.DEBATERS),
+            return_exceptions=True,
+        )
+        claims: list[Claim] = []
+        for role, reply in zip(agents.DEBATERS, replies):
+            if isinstance(reply, Exception):
+                warnings.append(f"{role.title} failed: {reply}")
+                continue
+            data, usage = reply
+            usages.append(usage)
+            for raw in (data.get("claims") or [])[: agents.CLAIMS_PER_AGENT[1]]:
+                claims.append(verify(_claim(f"C{next(ids)}", role.name, raw, stance=role.name), docs))
+        if not claims:
+            raise LLMError("Every debate agent failed: " + "; ".join(warnings))
+
+        verified = [c for c in claims if c.verified]
+        pairs = [(agents.BULL, "bear"), (agents.BEAR, "bull")]
+        jobs = [(role, [c for c in verified if c.agent == opp]) for role, opp in pairs]
+        jobs = [(role, opposing) for role, opposing in jobs if opposing]
+        replies = await asyncio.gather(
+            *(llm.json(f"{r.name} rebuttal", r.provider, *agents.rebuttal_prompt(r, stock, evidence, opp)) for r, opp in jobs),
+            return_exceptions=True,
+        )
+        rebuttals: list[Claim] = []
+        for (role, opposing), reply in zip(jobs, replies):
+            if isinstance(reply, Exception):
+                warnings.append(f"{role.title} rebuttal failed: {reply}")
+                continue
+            data, usage = reply
+            usages.append(usage)
+            targets = {c.id for c in opposing}
+            for raw in (data.get("rebuttals") or [])[: agents.MAX_REBUTTALS]:
+                r = verify(_claim(f"R{next(ids)}", role.name, raw, stance="rebuttal"), docs)
+                r.target_claim_id = raw.get("target_claim_id") if raw.get("target_claim_id") in targets else None
+                rebuttals.append(r)
+        return claims, rebuttals
+
+    async def analyze(self, ticker: str) -> dict[str, Any]:
+        llm = self._require_llm()
+        stock = get_stock(ticker)
+        stats = await self._stats(ticker)
+        company, warnings = await self._company_documents(stock, stats)
+        pool = self._screen_pool(stock, company, self._feed_for(ticker), stats)
+        accepted = [d for d in pool if d.verdict == Verdict.ACCEPTED]
+        docs = {d.id: d for d in accepted}
+        evidence = agents.evidence_block(accepted)
+        usages: list[Usage] = []
+
+        claims, rebuttals = await self._debate(llm, stock, evidence, docs, usages, warnings)
+        verified = [c for c in claims if c.verified]
+        by_id = {c.id: c for c in verified + [r for r in rebuttals if r.verified]}
+
+        previous = self.results.get(ticker)
+        seen = set(previous["evidence_ids"]) if previous else set()
+        new_items = [d for d in pool if d.kind == "feed" and d.id not in seen] if previous else []
+        screening_notes = [f"{d.id}: {d.verdict.value} ({d.flags[-1]})" + (f' titled "{d.title}"' if d.verdict == Verdict.HELD else "")
+                           for d in pool if d.verdict != Verdict.ACCEPTED]
+        change_notes = [f"{d.id} ({d.verdict.value}): " + (d.title if d.verdict != Verdict.REJECTED else "content quarantined")
+                        for d in new_items]
+        if previous:
+            change_notes.append(f"Previous forecast probability: {previous['forecast']['probability']:.0%}")
+
+        br = stats.base_rate
+        base_text = (f"beat the {BENCHMARK_NAME} in {br.wins} of {br.windows} past 20-day windows; "
+                     f"shrunk toward 50% this is {br.shrunk:.0%}")
+        judge, usage = await llm.json("judge", agents.JUDGE_PROVIDER, *agents.judge_prompt(
+            stock, base_text, verified, [r for r in rebuttals if r.verified], screening_notes, change_notes))
+        usages.append(usage)
+
+        factors: dict[str, Factor] = {}
+        for f in judge.get("factors") or []:
+            claim = by_id.get(str(f.get("claim_id")))
+            direction = DIRECTIONS.get(str(f.get("direction", "")).lower())
+            if claim is None or direction is None:
+                warnings.append(f"Judge factor ignored (unknown claim or direction): {str(f)[:120]}")
+                continue
+            factors.setdefault(claim.id, Factor(
+                claim_id=claim.id, direction=direction, weight=_int(f.get("weight"), 1),
+                trust=docs[claim.doc_id].trust, why=str(f.get("why", ""))[:300]))
+        forecast = make_forecast(ticker, stock.symbol, br.shrunk, list(factors.values()))
+
+        thesis, removed = enforce(str(judge.get("thesis", "")))
+        what_changed, removed2 = enforce(str(judge.get("what_changed", "")))
+        report = {
+            "ticker": ticker, "symbol": stock.symbol, "name": stock.name, "sector": stock.sector,
+            "generated_at": _now(), "price": _stats_dict(stats), "forecast": forecast.to_dict(),
+            "previous_probability": previous["forecast"]["probability"] if previous else None,
+            "thesis": thesis, "what_changed": what_changed if previous else "",
+            "key_risks": [enforce(str(r))[0] for r in (judge.get("key_risks") or [])][:5],
+            "claims": [c.to_dict() for c in claims], "rebuttals": [r.to_dict() for r in rebuttals],
+            "evidence": [d.to_dict() for d in pool], "evidence_ids": [d.id for d in pool],
+            "counts": {
+                "documents": len(pool), "accepted": len(accepted),
+                "held": sum(d.verdict == Verdict.HELD for d in pool),
+                "rejected": sum(d.verdict == Verdict.REJECTED for d in pool),
+                "claims": len(claims) + len(rebuttals),
+                "verified": len(verified) + sum(r.verified for r in rebuttals),
+            },
+            "guardrail_removed": removed + removed2, "warnings": warnings, "disclosure": DISCLOSURE,
+            "models": llm.describe(), "explanations": {},
+        }
+        report["explanations"]["en"] = await self._explain(llm, report, "en", usages)
+        report["usage"] = [u.to_dict() for u in usages]
+        report["usage_totals"] = {
+            "calls": len(usages), "input_tokens": sum(u.input_tokens for u in usages),
+            "output_tokens": sum(u.output_tokens for u in usages),
+            "fallbacks": sum(u.fallback for u in usages),
+        }
+        async with self._lock:
+            self.results[ticker] = report
+            self.ledger.append({k: forecast.to_dict()[k] for k in
+                                ("ticker", "probability", "base_rate", "statement", "made_on", "resolves_on")})
+        return report
+
+    async def _explain(self, llm: LLMRouter, report: dict[str, Any], lang: str, usages: list[Usage]) -> dict[str, Any]:
+        claims = {c["id"]: c["claim"] for c in report["claims"] + report["rebuttals"]}
+        payload = {
+            "stock": f"{report['name']} ({report['symbol']})", "forecast": report["forecast"]["statement"],
+            "historical_base_rate": f"{report['forecast']['base_rate']:.0%}",
+            "reasons": [{"effect": "helps" if f["direction"] > 0 else "hurts", "fact": claims.get(f["claim_id"], "")}
+                        for f in report["forecast"]["factors"]],
+            "risks": report["key_risks"], "items_kept_out": report["counts"]["held"] + report["counts"]["rejected"],
+            "what_changed": report["what_changed"],
+        }
+        data, usage = await llm.json(f"explainer ({lang})", agents.EXPLAINER_PROVIDER,
+                                     *agents.explain_prompt(LANGUAGES[lang], payload))
+        usages.append(usage)
+        out = {k: enforce(str(data.get(k, "")))[0] for k in ("summary", "what_the_number_means", "watch_out")}
+        out["disclosure"] = DISCLOSURE
+        return out
+
+    async def explain(self, ticker: str, lang: str) -> dict[str, Any]:
+        report = self.results.get(ticker)
+        if report is None:
+            raise KeyError(f"Run an analysis for {ticker} first.")
+        if lang not in report["explanations"]:
+            usages: list[Usage] = []
+            report["explanations"][lang] = await self._explain(self._require_llm(), report, lang, usages)
+            report["usage"] += [u.to_dict() for u in usages]
+        return report["explanations"][lang]
+
+
+def _int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _claim(claim_id: str, agent: str, raw: dict[str, Any], stance: str) -> Claim:
+    return Claim(
+        id=claim_id, agent=agent, claim=str(raw.get("claim", "")).strip(), doc_id=str(raw.get("doc_id", "")).strip(),
+        quote=str(raw.get("quote", "")).strip(), strength=min(max(_int(raw.get("strength"), 1), 1), 3), stance=stance,
+    )
+
+
+def _stats_dict(st: PriceStats) -> dict[str, Any]:
+    return {
+        "last_close": round(st.last_close, 2), "last_date": st.last_date, "change_1d_pct": round(st.change_1d_pct, 2),
+        "return_20d_pct": round(st.return_20d_pct, 2), "index_20d_pct": round(st.index_20d_pct, 2),
+        "volatility_pct": round(st.volatility_pct, 1), "beta": round(st.beta, 2),
+        "base_rate_raw": round(st.base_rate.raw, 3), "base_rate": round(st.base_rate.shrunk, 3),
+        "base_rate_wins": st.base_rate.wins, "base_rate_windows": st.base_rate.windows,
+    }
+

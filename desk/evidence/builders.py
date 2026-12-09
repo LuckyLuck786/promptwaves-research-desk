@@ -1,0 +1,118 @@
+"""Turn raw market data into citable documents with stable ids."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pandas as pd
+
+from desk.config import BENCHMARK_NAME
+from desk.evidence.models import Document, Trust
+from desk.evidence.sources import classify
+from desk.market.prices import SOURCE_NAME
+from desk.market.stats import PriceStats
+from desk.market.universe import Stock
+from desk.safety.injection import clean_text
+
+CRORE = 10_000_000
+RESULT_ROWS = ("Total Revenue", "Net Interest Income", "Operating Income", "Net Income")
+
+
+def _inr(value: float) -> str:
+    return f"Rs {value:,.2f}"
+
+
+def _crore(value: float) -> str:
+    return f"Rs {value / CRORE:,.0f} crore"
+
+
+def price_document(stock: Stock, st: PriceStats) -> Document:
+    br = st.base_rate
+    text = (
+        f"{stock.name} ({stock.symbol}) last close {_inr(st.last_close)} on {st.last_date}. "
+        f"1-day change {st.change_1d_pct:+.2f}%. "
+        f"20-day return {st.return_20d_pct:+.2f}% versus {BENCHMARK_NAME} {st.index_20d_pct:+.2f}%. "
+        f"60-day return {st.return_60d_pct:+.2f}% versus {BENCHMARK_NAME} {st.index_60d_pct:+.2f}%. "
+        f"52-week high {_inr(st.high_52w)} and 52-week low {_inr(st.low_52w)}. "
+        f"Annualised volatility over 60 days {st.volatility_pct:.1f}%. "
+        f"Beta to {BENCHMARK_NAME} over 1 year {st.beta:.2f}. "
+        f"It beat {BENCHMARK_NAME} in {br.wins} of {br.windows} past 20-trading-day windows."
+    )
+    return Document(
+        id=f"PX-{stock.symbol}", ticker=stock.ticker, title=f"{stock.symbol} price and risk statistics",
+        text=text, source_name=f"{SOURCE_NAME}, NSE daily closes", url=f"https://finance.yahoo.com/quote/{stock.ticker}",
+        published_at=st.last_date, kind="price_stats", trust=Trust.DATA,
+    )
+
+
+def profile_document(stock: Stock, info: dict[str, Any]) -> Document | None:
+    parts: list[str] = []
+    if info.get("industry"):
+        parts.append(f"{stock.name} operates in {info.get('sector', stock.sector)}, industry {info['industry']}.")
+    if info.get("marketCap"):
+        parts.append(f"Market capitalisation {_crore(info['marketCap'])}.")
+    ratios = (
+        ("trailingPE", "Trailing P/E ratio", "{:.1f}"),
+        ("forwardPE", "Forward P/E ratio", "{:.1f}"),
+        ("priceToBook", "Price to book ratio", "{:.2f}"),
+    )
+    for key, label, fmt in ratios:
+        if isinstance(info.get(key), (int, float)):
+            parts.append(f"{label} {fmt.format(info[key])}.")
+    percents = (
+        ("returnOnEquity", "Return on equity"),
+        ("profitMargins", "Net profit margin"),
+        ("revenueGrowth", "Year-on-year revenue growth"),
+        ("earningsGrowth", "Year-on-year earnings growth"),
+    )
+    for key, label in percents:
+        if isinstance(info.get(key), (int, float)):
+            parts.append(f"{label} {info[key] * 100:.1f}%.")
+    if not parts:
+        return None
+    return Document(
+        id=f"PF-{stock.symbol}", ticker=stock.ticker, title=f"{stock.symbol} company profile and ratios",
+        text=" ".join(parts), source_name=f"{SOURCE_NAME}, company profile",
+        url=f"https://finance.yahoo.com/quote/{stock.ticker}/key-statistics", published_at=None,
+        kind="profile", trust=Trust.DATA,
+    )
+
+
+def results_document(stock: Stock, income: pd.DataFrame) -> Document | None:
+    if income is None or income.empty:
+        return None
+    rows = [r for r in RESULT_ROWS if r in income.index]
+    quarters = list(income.columns)[:2]
+    sentences = []
+    for q in quarters:
+        figures = [f"{r} {_crore(income.at[r, q])}" for r in rows if pd.notna(income.at[r, q])]
+        if figures:
+            sentences.append(f"Quarter ended {pd.Timestamp(q).strftime('%Y-%m-%d')}: " + "; ".join(figures) + ".")
+    if not sentences:
+        return None
+    latest = pd.Timestamp(quarters[0]).strftime("%Y-%m-%d")
+    return Document(
+        id=f"QR-{stock.symbol}", ticker=stock.ticker, title=f"{stock.symbol} quarterly results (latest {latest})",
+        text=" ".join(sentences), source_name=f"{SOURCE_NAME}, quarterly income statement",
+        url=f"https://finance.yahoo.com/quote/{stock.ticker}/financials", published_at=latest,
+        kind="results", trust=Trust.DATA,
+    )
+
+
+def news_documents(stock: Stock, items: list[dict[str, Any]]) -> list[Document]:
+    docs = []
+    for n, item in enumerate(items, start=1):
+        content = item.get("content") or {}
+        title = clean_text(content.get("title") or "")
+        if not title:
+            continue
+        summary = clean_text(content.get("summary") or "")
+        url = (content.get("canonicalUrl") or {}).get("url") or (content.get("clickThroughUrl") or {}).get("url")
+        provider = (content.get("provider") or {}).get("displayName") or "Unknown publisher"
+        trust, flags = classify(provider, url)
+        docs.append(Document(
+            id=f"NW-{stock.symbol}-{n}", ticker=stock.ticker, title=title,
+            text=f"{title}. {summary}".strip(), source_name=provider, url=url,
+            published_at=(content.get("pubDate") or "")[:10] or None, kind="news", trust=trust, flags=flags,
+        ))
+    return docs

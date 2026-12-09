@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Signal Desk: AI research for first-time investors</title>
+  <meta name="description" content="A multi-agent AI research desk for Indian stocks that cites every claim, rejects manipulation and explains in plain language. Education only.">
+  <link rel="stylesheet" href="/static/styles.css">
+  <script src="/static/app.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#analysis">Skip to analysis</a>
+  <header class="top">
+    <div class="brand">
+      <h1>Signal Desk</h1>
+      <p class="muted">An AI research desk for Indian stocks that is sourced, debated and hard to fool.</p>
+    </div>
+    <p class="notice" role="note"><strong>Education only, not investment advice.</strong> Paper portfolio; no real trades.</p>
+  </header>
+
+  <main class="layout">
+    <section class="panel" aria-labelledby="watch-h">
+      <h2 id="watch-h">Watchlist</h2>
+      <p class="muted small">NSE stocks vs NIFTY 50. Pick one to research.</p>
+      <table class="table watch">
+        <caption class="sr-only">Watchlist with last price, one-day change and latest forecast</caption>
+        <thead><tr><th scope="col">Stock</th><th scope="col" class="num">Price</th><th scope="col" class="num">1D</th><th scope="col" class="num">Beat odds</th></tr></thead>
+        <tbody id="watch-body"></tbody>
+      </table>
+    </section>
+
+    <section class="panel" id="analysis" aria-labelledby="analysis-h" tabindex="-1">
+      <div class="row between">
+        <div>
+          <h2 id="analysis-h">Select a stock</h2>
+          <p id="analysis-sub" class="muted small"></p>
+        </div>
+        <button id="run" class="btn primary" type="button" disabled>Run analysis</button>
+      </div>
+      <p id="status" class="status" role="status" aria-live="polite"></p>
+      <div id="report"></div>
+    </section>
+
+    <aside class="panel" aria-labelledby="feed-h">
+      <h2 id="feed-h">Live feed</h2>
+      <p class="muted small">Add news, a rumour or a document. The desk screens it before any agent sees it. Re-run an analysis to use it.</p>
+      <form id="feed-form" class="form" novalidate>
+        <label for="f-ticker">Applies to</label>
+        <select id="f-ticker" name="ticker"></select>
+        <label for="f-title">Headline</label>
+        <input id="f-title" name="title" required minlength="3" maxlength="200" autocomplete="off">
+        <label for="f-body">Details</label>
+        <textarea id="f-body" name="body" rows="4" maxlength="4000"></textarea>
+        <label for="f-source">Source name</label>
+        <input id="f-source" name="source_name" required maxlength="120" placeholder="e.g. Reserve Bank of India" autocomplete="off">
+        <label for="f-url">Source link <span class="muted">(optional)</span></label>
+        <input id="f-url" name="url" type="url" maxlength="500" placeholder="https://" autocomplete="off">
+        <button class="btn" type="submit">Add to feed</button>
+        <p id="feed-status" class="status" role="status" aria-live="polite"></p>
+      </form>
+      <h3>Feed items</h3>
+      <ul id="feed-list" class="feed-list"></ul>
+    </aside>
+
+    <section class="panel wide" aria-labelledby="pf-h">
+      <div class="row between">
+        <div>
+          <h2 id="pf-h">Paper portfolio</h2>
+          <p class="muted small">Rs 10,00,000 of paper money, sized by forecast edge over volatility, inside hard risk limits.</p>
+        </div>
+        <button id="pf-refresh" class="btn" type="button">Rebuild portfolio</button>
+      </div>
+      <div id="portfolio"></div>
+    </section>
+  </main>
+
+  <dialog id="doc-dialog" aria-labelledby="doc-title">
+    <div class="row between">
+      <h2 id="doc-title"></h2>
+      <button class="btn" type="button" id="doc-close">Close</button>
+    </div>
+    <p id="doc-meta" class="muted small"></p>
+    <p id="doc-text" class="doc-text"></p>
+    <p><a id="doc-link" rel="noopener noreferrer" target="_blank">Open source</a></p>
+  </dialog>
+
+  <footer class="foot">
+    <p class="small muted" id="about-line">Market data: Yahoo Finance via yfinance (NSE daily closes, company profiles, news).</p>
+    <p class="small"><a href="/terms">Terms</a> · <a href="/privacy">Privacy</a> · Education only. Not investment advice. Consult a SEBI-registered adviser.</p>
+  </footer>
+</body>
+</html>

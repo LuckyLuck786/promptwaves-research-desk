@@ -1,0 +1,71 @@
+"""Runtime settings and domain constants. One definition, imported everywhere."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+
+# --- LLM providers ---------------------------------------------------------
+GROQ_CHAT_URL = "https://api.groq.com/openai/v1/chat/completions"
+GEMINI_GENERATE_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash"
+# Tried in order when the primary model is rate-limited or overloaded.
+GROQ_FALLBACK_MODELS = ("openai/gpt-oss-20b",)
+GEMINI_FALLBACK_MODELS = ("gemini-3.8-flash", "gemini-3.6-flash")
+LLM_TIMEOUT_SECONDS = 90.0
+LLM_TEMPERATURE = 0.2
+
+# --- Market data -----------------------------------------------------------
+BENCHMARK_TICKER = "^NSEI"
+BENCHMARK_NAME = "NIFTY 50"
+PRICE_HISTORY_PERIOD = "3y"
+MARKET_CACHE_SECONDS = 900
+MAX_NEWS_PER_TICKER = 6
+TRADING_DAYS_PER_YEAR = 252
+
+# --- Forecast --------------------------------------------------------------
+FORECAST_HORIZON_DAYS = 20  # trading days, about 4 calendar weeks
+FORECAST_HORIZON_LABEL = "4 weeks"
+PRIOR_PSEUDO_COUNTS = 10  # per side; shrinks the historical base rate toward 50%
+LOGIT_STEP_PER_WEIGHT = 0.08
+MAX_TOTAL_LOGIT_SHIFT = 0.6
+PROBABILITY_FLOOR = 0.15
+PROBABILITY_CEILING = 0.85
+
+# --- Paper portfolio and risk limits ----------------------------------------
+PAPER_CAPITAL_INR = 1_000_000
+MAX_POSITION_WEIGHT = 0.20
+MAX_SECTOR_WEIGHT = 0.35
+MIN_CASH_WEIGHT = 0.10
+MAX_DRAWDOWN_LIMIT = 0.15
+VAR_CONFIDENCE = 0.95
+
+# --- Input limits for the live feed ------------------------------------------
+FEED_TITLE_MAX = 200
+FEED_BODY_MAX = 4000
+FEED_SOURCE_MAX = 120
+FEED_URL_MAX = 500
+FEED_MAX_ITEMS = 200
+
+
+@dataclass(frozen=True)
+class Settings:
+    groq_api_key: str
+    gemini_api_key: str
+    groq_model: str
+    gemini_model: str
+
+
+def load_settings() -> Settings:
+    """Read keys from the environment. Fails loudly if no provider is configured."""
+    groq_key = os.environ.get("GROQ_API_KEY", "").strip()
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    if not groq_key and not gemini_key:
+        raise RuntimeError("Set GROQ_API_KEY and/or GEMINI_API_KEY (see .env.example).")
+    return Settings(
+        groq_api_key=groq_key,
+        gemini_api_key=gemini_key,
+        groq_model=os.environ.get("GROQ_MODEL", DEFAULT_GROQ_MODEL).strip(),
+        gemini_model=os.environ.get("GEMINI_MODEL", DEFAULT_GEMINI_MODEL).strip(),
+    )
