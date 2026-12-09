@@ -42,12 +42,14 @@ log = logging.getLogger(__name__)
 
 class LLMError(RuntimeError):
     """Raised when every model for a role has failed."""
+
     pass
 
 
 @dataclass
 class Usage:
     """Tokens, time and fallbacks for one model call, shown in the run details."""
+
     role: str
     provider: str
     model: str
@@ -76,7 +78,14 @@ def parse_json(text: str) -> dict:
     return value
 
 
-FAILURE_LABELS = {402: "out of prepaid credit", 429: "rate limited", 503: "overloaded", 500: "server error", 403: "not enabled", 404: "unavailable"}
+FAILURE_LABELS = {
+    402: "out of prepaid credit",
+    429: "rate limited",
+    503: "overloaded",
+    500: "server error",
+    403: "not enabled",
+    404: "unavailable",
+}
 LASTING_FAILURES = (HTTPStatus.PAYMENT_REQUIRED, HTTPStatus.FORBIDDEN, HTTPStatus.NOT_FOUND)
 
 
@@ -161,8 +170,9 @@ class LLMRouter:
             models["judge"] = f"{self.judge_model} first"
         return models
 
-    async def json(self, role: str, prefer: str, system: str, user: str,
-                   lead_model: str | None = None) -> tuple[dict, Usage]:
+    async def json(
+        self, role: str, prefer: str, system: str, user: str, lead_model: str | None = None
+    ) -> tuple[dict, Usage]:
         """Try `lead_model` (time-capped), then the preferred provider's models, then the other provider's."""
         prefer = self._stand_in(prefer)
         order = [prefer] if prefer in self.providers else []
@@ -187,14 +197,30 @@ class LLMRouter:
             try:
                 text, tokens_in, tokens_out = await self._call(provider, model, system, user, timeout)
                 self._resting.pop(model, None)
-                usage = Usage(role, provider, model, tokens_in, tokens_out, round(time.perf_counter() - started, 2),
-                              fallback=(provider, model) != intended, skipped=skipped)
+                usage = Usage(
+                    role,
+                    provider,
+                    model,
+                    tokens_in,
+                    tokens_out,
+                    round(time.perf_counter() - started, 2),
+                    fallback=(provider, model) != intended,
+                    skipped=skipped,
+                )
                 return parse_json(text), usage
-            except (httpx.TimeoutException, httpx.TransportError, httpx.HTTPStatusError, LLMError,
-                    json.JSONDecodeError) as exc:
+            except (
+                httpx.TimeoutException,
+                httpx.TransportError,
+                httpx.HTTPStatusError,
+                LLMError,
+                json.JSONDecodeError,
+            ) as exc:
                 # Provider error bodies carry account details, so they go to the server log only.
-                detail = (f"HTTP {exc.response.status_code} {exc.response.text[:160]}"
-                          if isinstance(exc, httpx.HTTPStatusError) else str(exc) or type(exc).__name__)
+                detail = (
+                    f"HTTP {exc.response.status_code} {exc.response.text[:160]}"
+                    if isinstance(exc, httpx.HTTPStatusError)
+                    else str(exc) or type(exc).__name__
+                )
                 log.warning("%s: %s failed: %s", role, model, detail)
                 errors.append(f"{model} {_short(exc)}")
                 skipped.append(errors[-1])
@@ -212,24 +238,31 @@ class LLMRouter:
             return await call(model, system, user, timeout)
         except httpx.HTTPStatusError as exc:
             wait = retry_after(exc.response)
-            if exc.response.status_code != HTTPStatus.TOO_MANY_REQUESTS or wait is None or wait > RETRY_AFTER_MAX_SECONDS:
+            if (
+                exc.response.status_code != HTTPStatus.TOO_MANY_REQUESTS
+                or wait is None
+                or wait > RETRY_AFTER_MAX_SECONDS
+            ):
                 raise
         await asyncio.sleep(wait)
         return await call(model, system, user, timeout)
 
     async def _groq(self, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
         extra = {"reasoning_effort": "low", "include_reasoning": False} if model.startswith(GPT_OSS_PREFIX) else {}
-        return await self._chat(GROQ_CHAT_URL, self._s.groq_api_key, model, system, user, timeout,
-                                {"temperature": LLM_TEMPERATURE, **extra})
+        return await self._chat(
+            GROQ_CHAT_URL, self._s.groq_api_key, model, system, user, timeout, {"temperature": LLM_TEMPERATURE, **extra}
+        )
 
     async def _gateway(self, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
         # Low reasoning effort keeps Gemini 2.5 Flash from running out of tokens mid-JSON.
         # No temperature: reasoning models such as GPT-5 only accept the default.
-        return await self._chat(AI_GATEWAY_CHAT_URL, self._s.gateway_api_key, model, system, user, timeout,
-                                {"reasoning_effort": "low"})
+        return await self._chat(
+            AI_GATEWAY_CHAT_URL, self._s.gateway_api_key, model, system, user, timeout, {"reasoning_effort": "low"}
+        )
 
-    async def _chat(self, url: str, key: str, model: str, system: str, user: str, timeout: float,
-                    extra: dict) -> tuple[str, int, int]:
+    async def _chat(
+        self, url: str, key: str, model: str, system: str, user: str, timeout: float, extra: dict
+    ) -> tuple[str, int, int]:
         """One OpenAI-compatible chat completion in JSON mode."""
         resp = await self._client.post(
             url,
@@ -245,7 +278,11 @@ class LLMRouter:
         resp.raise_for_status()
         body = resp.json()
         usage = body.get("usage") or {}
-        return body["choices"][0]["message"]["content"], usage.get("prompt_tokens", 0), usage.get("completion_tokens", 0)
+        return (
+            body["choices"][0]["message"]["content"],
+            usage.get("prompt_tokens", 0),
+            usage.get("completion_tokens", 0),
+        )
 
     async def _gemini(self, model: str, system: str, user: str, timeout: float) -> tuple[str, int, int]:
         resp = await self._client.post(

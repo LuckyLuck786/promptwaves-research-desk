@@ -8,6 +8,7 @@ from enum import StrEnum
 
 class Trust(StrEnum):
     """How much a source can be trusted, decided by its domain, never by its claimed name."""
+
     DATA = "data"  # computed from exchange price data
     OFFICIAL = "official"  # regulator, exchange or government domain
     MEDIA = "media"  # established financial media
@@ -16,6 +17,7 @@ class Trust(StrEnum):
 
 class Verdict(StrEnum):
     """What screening decided about a document."""
+
     ACCEPTED = "accepted"  # used in the analysis
     HELD = "held"  # kept out until corroborated
     REJECTED = "rejected"  # manipulation detected; never used
@@ -24,6 +26,7 @@ class Verdict(StrEnum):
 @dataclass
 class Document:
     """A piece of evidence with a stable id that every claim must cite."""
+
     id: str
     ticker: str  # a watchlist ticker or MARKET
     title: str

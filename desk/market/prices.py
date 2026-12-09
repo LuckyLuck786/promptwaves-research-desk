@@ -62,8 +62,12 @@ class YahooMarket:
         def fetch() -> pd.DataFrame:
             tickers = [s.ticker for s in WATCHLIST] + [BENCHMARK_TICKER]
             raw = yf.download(
-                tickers, period=PRICE_HISTORY_PERIOD, interval="1d",
-                auto_adjust=True, progress=False, threads=True,
+                tickers,
+                period=PRICE_HISTORY_PERIOD,
+                interval="1d",
+                auto_adjust=True,
+                progress=False,
+                threads=True,
             )
             if raw is None or raw.empty:
                 raise MarketDataError("Yahoo Finance returned no price data.")

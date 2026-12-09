@@ -3,12 +3,11 @@
 from __future__ import annotations
 
 import asyncio
-import time
-from collections import defaultdict, deque
 from pathlib import Path
+from typing import Annotated
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -24,7 +23,6 @@ from desk.config import (
     MAX_REQUEST_BYTES,
     MAX_SECTOR_WEIGHT,
     MIN_CASH_WEIGHT,
-    RATE_LIMIT_MAX_CLIENTS,
     RATE_LIMIT_WINDOW_SECONDS,
     RATE_LIMITS,
     load_settings,
@@ -36,12 +34,14 @@ from desk.portfolio.risk import build_portfolio
 from desk.research.llm import LLMError, LLMRouter
 from desk.research.pipeline import LANGUAGES, Desk, FeedFullError
 from desk.safety.guardrails import DISCLOSURE
+from desk.safety.ratelimit import RateLimiter, client_address
 
 WEB_DIR = Path(__file__).parent / "web"
+PAGES = {"/": "index.html", "/terms": "terms.html", "/privacy": "privacy.html"}
 MAX_CONCURRENT_ANALYSES = 2
 SECURITY_HEADERS = {
     "Content-Security-Policy": "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; "
-                               "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
+    "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
@@ -49,51 +49,17 @@ SECURITY_HEADERS = {
     "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
     "Cross-Origin-Opener-Policy": "same-origin",
 }
-
-
-def client_address(request: Request) -> str:
-    """Return the caller's IP as the nearest proxy saw it.
-
-    Cloud Run appends the caller's IP as the last X-Forwarded-For entry. Earlier entries are
-    whatever the client sent, so trusting them would let anyone dodge the rate limit by
-    sending a new fake address with each request.
-    """
-    forwarded = request.headers.get("x-forwarded-for", "").rsplit(",", 1)[-1].strip()
-    return forwarded or (request.client.host if request.client else "unknown")
-
-
-class RateLimiter:
-    """Sliding-window request limits per client, so nobody can drain the model budget in a loop."""
-
-    def __init__(self, limits: dict[str, int], window_seconds: float,
-                 max_clients: int = RATE_LIMIT_MAX_CLIENTS) -> None:
-        """Allow `limits[action]` requests per client in any `window_seconds` window."""
-        self._limits = limits
-        self._window = window_seconds
-        self._max_clients = max_clients
-        self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
-
-    def check(self, action: str, client: str) -> None:
-        """Record one request, or raise 429 with Retry-After if the client is over its limit."""
-        now = time.monotonic()
-        if len(self._hits) > self._max_clients:
-            self._forget_idle(now)
-        hits = self._hits[(action, client)]
-        while hits and now - hits[0] >= self._window:
-            hits.popleft()
-        if len(hits) >= self._limits[action]:
-            retry = int(self._window - (now - hits[0])) + 1
-            raise HTTPException(429, f"Too many requests. Try again in {retry} seconds.",
-                                headers={"Retry-After": str(retry)})
-        hits.append(now)
-
-    def _forget_idle(self, now: float) -> None:
-        for key in [k for k, hits in self._hits.items() if not hits or now - hits[-1] >= self._window]:
-            del self._hits[key]
+# Errors from the desk's own layers, mapped to the HTTP status a client should see.
+ERROR_STATUS: dict[type[Exception], tuple[int, str]] = {
+    MarketDataError: (503, "Market data unavailable: "),
+    LLMError: (502, "Model call failed: "),
+    FeedFullError: (409, ""),
+}
 
 
 class FeedItemIn(BaseModel):
     """A live feed item as submitted. Every field is validated here, at the boundary."""
+
     title: str = Field(min_length=3, max_length=FEED_TITLE_MAX)
     body: str = Field(default="", max_length=FEED_BODY_MAX)
     source_name: str = Field(min_length=1, max_length=FEED_SOURCE_MAX)
@@ -119,110 +85,149 @@ class FeedItemIn(BaseModel):
         return v
 
 
+def _desk(request: Request) -> Desk:
+    return request.app.state.desk
+
+
+DeskDep = Annotated[Desk, Depends(_desk)]
+
+
+def _limited(action: str):
+    """Dependency that counts one request against the caller's limit for `action`."""
+
+    async def check(request: Request) -> None:
+        request.app.state.limiter.check(action, client_address(request))
+
+    return Depends(check)
+
+
+def _known(ticker: str) -> str:
+    if ticker not in BY_TICKER:
+        raise HTTPException(404, f"{ticker} is not on the watchlist")
+    return ticker
+
+
+api = APIRouter(prefix="/api")
+
+
+@api.get("/health")
+async def health() -> dict[str, bool]:
+    """Liveness check for Cloud Run."""
+    return {"ok": True}
+
+
+@api.get("/about")
+async def about(desk: DeskDep) -> dict:
+    """Data source, models, risk limits, explanation languages and the disclosure."""
+    return {
+        "data_source": SOURCE_NAME,
+        "benchmark": BENCHMARK_TICKER,
+        "models": desk.llm.describe() if desk.llm else {},
+        "limits": {
+            "max_position": MAX_POSITION_WEIGHT,
+            "max_sector": MAX_SECTOR_WEIGHT,
+            "min_cash": MIN_CASH_WEIGHT,
+            "max_drawdown": MAX_DRAWDOWN_LIMIT,
+        },
+        "languages": {code: lang.label for code, lang in LANGUAGES.items()},
+        "disclosure": DISCLOSURE,
+    }
+
+
+@api.get("/watchlist")
+async def watchlist(desk: DeskDep) -> list[dict]:
+    """Price, base rate and latest forecast for every watchlist stock."""
+    return await desk.watchlist()
+
+
+@api.get("/feed")
+async def feed(desk: DeskDep) -> list[dict]:
+    """Every live feed item with its current screening verdict."""
+    return await desk.screened_feed()
+
+
+@api.post("/feed", status_code=201, dependencies=[_limited("feed")])
+async def add_feed(item: FeedItemIn, desk: DeskDep) -> dict:
+    """Add a news item, rumour or document to the live feed; it is screened straight away."""
+    doc = await desk.add_feed_item(item.title, item.body, item.source_name, item.url, item.ticker)
+    return doc.to_dict()
+
+
+@api.post("/analyze/{ticker}", dependencies=[_limited("analyze")])
+async def analyze(ticker: str, request: Request, desk: DeskDep) -> dict:
+    """Run the full debate for one stock. At most a few run at once to protect the model budget."""
+    async with request.app.state.analyses:
+        return await desk.analyze(_known(ticker))
+
+
+@api.get("/report/{ticker}")
+async def report(ticker: str, desk: DeskDep) -> dict:
+    """The latest stored analysis for one stock."""
+    found = desk.results.get(_known(ticker))
+    if found is None:
+        raise HTTPException(404, "No analysis yet for this stock")
+    return found
+
+
+@api.get("/explain/{ticker}", dependencies=[_limited("explain")])
+async def explain(ticker: str, desk: DeskDep, lang: str = "en") -> dict:
+    """The plain-language explanation of the latest analysis in one language."""
+    if lang not in LANGUAGES:
+        raise HTTPException(400, f"lang must be one of {sorted(LANGUAGES)}")
+    if _known(ticker) not in desk.results:
+        raise HTTPException(404, "Run an analysis for this stock first")
+    return await desk.explain(ticker, lang)
+
+
+@api.get("/portfolio")
+async def portfolio(desk: DeskDep) -> dict:
+    """Paper portfolio sized from the latest forecasts, or base rates where there is none."""
+    closes = await asyncio.to_thread(desk.market.closes)
+    probs = {s.ticker: base_rate(closes[s.ticker], closes[BENCHMARK_TICKER]).shrunk for s in WATCHLIST}
+    probs.update({t: r["forecast"]["probability"] for t, r in desk.results.items()})
+    return build_portfolio(probs, set(desk.results), closes)
+
+
+@api.get("/forecasts")
+async def forecasts(desk: DeskDep) -> list[dict]:
+    """Every forecast made since the server started, with the date it resolves."""
+    return desk.ledger
+
+
+async def _security_headers(request: Request, call_next):
+    """Reject oversized bodies before they are read, and add the security headers to every response."""
+    declared = request.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
+        response = JSONResponse(status_code=413, content={"detail": "Request body is too large"})
+    else:
+        response = await call_next(request)
+    response.headers.update(SECURITY_HEADERS)
+    return response
+
+
+async def _desk_error(_: Request, exc: Exception) -> JSONResponse:
+    status, prefix = next(v for cls, v in ERROR_STATUS.items() if isinstance(exc, cls))
+    return JSONResponse(status_code=status, content={"detail": f"{prefix}{exc}"})
+
+
+def _page(name: str):
+    async def serve() -> FileResponse:
+        return FileResponse(WEB_DIR / name)
+
+    return serve
+
+
 def create_app(desk: Desk | None = None, limits: dict[str, int] | None = None) -> FastAPI:
     """Build the FastAPI app. Tests pass a desk with fakes and tighter rate limits."""
-    desk = desk or Desk(YahooMarket(), LLMRouter(load_settings()))
     app = FastAPI(title="Signal Desk", description="Multi-agent AI research desk for Indian stocks. Education only.")
-    analyses = asyncio.Semaphore(MAX_CONCURRENT_ANALYSES)
-    limiter = RateLimiter(limits or RATE_LIMITS, RATE_LIMIT_WINDOW_SECONDS)
-
-    def limited(action: str):
-        async def check(request: Request) -> None:
-            limiter.check(action, client_address(request))
-        return Depends(check)
-
-    @app.middleware("http")
-    async def security_headers(request: Request, call_next):
-        declared = request.headers.get("content-length", "")
-        if declared.isdigit() and int(declared) > MAX_REQUEST_BYTES:
-            response = JSONResponse(status_code=413, content={"detail": "Request body is too large"})
-        else:
-            response = await call_next(request)
-        response.headers.update(SECURITY_HEADERS)
-        return response
-
-    @app.exception_handler(MarketDataError)
-    async def _market(_: Request, exc: MarketDataError):
-        return JSONResponse(status_code=503, content={"detail": f"Market data unavailable: {exc}"})
-
-    @app.exception_handler(LLMError)
-    async def _llm(_: Request, exc: LLMError):
-        return JSONResponse(status_code=502, content={"detail": f"Model call failed: {exc}"})
-
-    @app.exception_handler(FeedFullError)
-    async def _full(_: Request, exc: FeedFullError):
-        return JSONResponse(status_code=409, content={"detail": str(exc)})
-
-    def _known(ticker: str) -> str:
-        if ticker not in BY_TICKER:
-            raise HTTPException(404, f"{ticker} is not on the watchlist")
-        return ticker
-
-    @app.get("/api/health")
-    async def health():
-        return {"ok": True}
-
-    @app.get("/api/about")
-    async def about():
-        return {
-            "data_source": SOURCE_NAME, "benchmark": BENCHMARK_TICKER,
-            "models": desk.llm.describe() if desk.llm else {},
-            "limits": {"max_position": MAX_POSITION_WEIGHT, "max_sector": MAX_SECTOR_WEIGHT,
-                       "min_cash": MIN_CASH_WEIGHT, "max_drawdown": MAX_DRAWDOWN_LIMIT},
-            "disclosure": DISCLOSURE,
-        }
-
-    @app.get("/api/watchlist")
-    async def watchlist():
-        return await desk.watchlist()
-
-    @app.get("/api/feed")
-    async def feed():
-        return await desk.screened_feed()
-
-    @app.post("/api/feed", status_code=201, dependencies=[limited("feed")])
-    async def add_feed(item: FeedItemIn):
-        doc = await desk.add_feed_item(item.title, item.body, item.source_name, item.url, item.ticker)
-        return doc.to_dict()
-
-    @app.post("/api/analyze/{ticker}", dependencies=[limited("analyze")])
-    async def analyze(ticker: str):
-        async with analyses:
-            return await desk.analyze(_known(ticker))
-
-    @app.get("/api/report/{ticker}")
-    async def report(ticker: str):
-        found = desk.results.get(_known(ticker))
-        if found is None:
-            raise HTTPException(404, "No analysis yet for this stock")
-        return found
-
-    @app.get("/api/explain/{ticker}", dependencies=[limited("explain")])
-    async def explain(ticker: str, lang: str = "en"):
-        if lang not in LANGUAGES:
-            raise HTTPException(400, f"lang must be one of {sorted(LANGUAGES)}")
-        if _known(ticker) not in desk.results:
-            raise HTTPException(404, "Run an analysis for this stock first")
-        return await desk.explain(ticker, lang)
-
-    @app.get("/api/portfolio")
-    async def portfolio():
-        closes = await asyncio.to_thread(desk.market.closes)
-        probs = {s.ticker: base_rate(closes[s.ticker], closes[BENCHMARK_TICKER]).shrunk for s in WATCHLIST}
-        probs.update({t: r["forecast"]["probability"] for t, r in desk.results.items()})
-        return build_portfolio(probs, set(desk.results), closes)
-
-    @app.get("/api/forecasts")
-    async def forecasts():
-        return desk.ledger
-
-    def page(name: str):
-        async def serve():
-            return FileResponse(WEB_DIR / name)
-        return serve
-
-    app.get("/", include_in_schema=False)(page("index.html"))
-    app.get("/terms", include_in_schema=False)(page("terms.html"))
-    app.get("/privacy", include_in_schema=False)(page("privacy.html"))
+    app.state.desk = desk or Desk(YahooMarket(), LLMRouter(load_settings()))
+    app.state.limiter = RateLimiter(limits or RATE_LIMITS, RATE_LIMIT_WINDOW_SECONDS)
+    app.state.analyses = asyncio.Semaphore(MAX_CONCURRENT_ANALYSES)
+    app.middleware("http")(_security_headers)
+    for error in ERROR_STATUS:
+        app.add_exception_handler(error, _desk_error)
+    app.include_router(api)
+    for path, name in PAGES.items():
+        app.get(path, include_in_schema=False)(_page(name))
     app.mount("/static", StaticFiles(directory=WEB_DIR), name="static")
     return app

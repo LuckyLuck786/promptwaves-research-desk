@@ -7,15 +7,23 @@ from dataclasses import dataclass
 
 import pandas as pd
 
-from desk.config import COIN_FLIP, FORECAST_HORIZON_DAYS, PRIOR_PSEUDO_COUNTS, TRADING_DAYS_PER_YEAR
+from desk.config import (
+    BACKTEST_MIN_WINDOWS,
+    COIN_FLIP,
+    FORECAST_HORIZON_DAYS,
+    PRIOR_PSEUDO_COUNTS,
+    TRADING_DAYS_PER_YEAR,
+)
 
 ONE_YEAR = TRADING_DAYS_PER_YEAR
 VOL_WINDOW = 60
+COIN_FLIP_BRIER = COIN_FLIP**2  # always saying 50% scores this whatever happens
 
 
 @dataclass(frozen=True)
 class BaseRate:
     """How often the stock beat the index in past non-overlapping forecast windows."""
+
     wins: int
     windows: int
 
@@ -31,8 +39,22 @@ class BaseRate:
 
 
 @dataclass(frozen=True)
+class Backtest:
+    """How the history-only starting forecast scored on past windows it had not seen."""
+
+    forecasts: int
+    brier: float  # mean squared error of the probabilities; lower is better
+
+    @property
+    def beats_coin_flip(self) -> bool:
+        """True when the forecasts scored better than always saying 50%."""
+        return self.forecasts > 0 and self.brier < COIN_FLIP_BRIER
+
+
+@dataclass(frozen=True)
 class PriceStats:
     """Price, return and risk figures for one stock against the benchmark."""
+
     last_close: float
     last_date: str
     change_1d_pct: float
@@ -45,6 +67,7 @@ class PriceStats:
     volatility_pct: float
     beta: float
     base_rate: BaseRate
+    backtest: Backtest
 
 
 def pct_change(series: pd.Series, days: int) -> float:
@@ -68,25 +91,35 @@ def beta(stock: pd.Series, index: pd.Series, window: int = ONE_YEAR) -> float:
     return float(joined.iloc[:, 0].cov(joined.iloc[:, 1]) / var) if var else 1.0
 
 
-def base_rate(stock: pd.Series, index: pd.Series, horizon: int = FORECAST_HORIZON_DAYS) -> BaseRate:
-    """Share of past non-overlapping windows in which the stock beat the index."""
+def window_outcomes(stock: pd.Series, index: pd.Series, horizon: int = FORECAST_HORIZON_DAYS) -> list[bool]:
+    """Whether the stock beat the index in each past non-overlapping window, oldest first."""
     joined = pd.concat([stock, index], axis=1).dropna()
     s, i = joined.iloc[:, 0].to_numpy(), joined.iloc[:, 1].to_numpy()
-    wins = windows = 0
-    end = len(joined) - 1
-    while end - horizon >= 0:
-        start = end - horizon
-        if s[end] / s[start] > i[end] / i[start]:
-            wins += 1
-        windows += 1
-        end = start
-    return BaseRate(wins=wins, windows=windows)
+    ends = range(len(joined) - 1, horizon - 1, -horizon)
+    return [bool(s[e] / s[e - horizon] > i[e] / i[e - horizon]) for e in reversed(ends)]
+
+
+def base_rate(stock: pd.Series, index: pd.Series, horizon: int = FORECAST_HORIZON_DAYS) -> BaseRate:
+    """Share of past non-overlapping windows in which the stock beat the index."""
+    outcomes = window_outcomes(stock, index, horizon)
+    return BaseRate(wins=sum(outcomes), windows=len(outcomes))
+
+
+def backtest(outcomes: list[bool], min_history: int = BACKTEST_MIN_WINDOWS) -> Backtest:
+    """Score the shrunk base rate walking forward: each window is forecast only from the windows before it."""
+    scored = [
+        (BaseRate(wins=sum(outcomes[:k]), windows=k).shrunk, outcomes[k]) for k in range(min_history, len(outcomes))
+    ]
+    if not scored:
+        return Backtest(forecasts=0, brier=COIN_FLIP_BRIER)
+    return Backtest(forecasts=len(scored), brier=sum((p - won) ** 2 for p, won in scored) / len(scored))
 
 
 def price_stats(stock: pd.Series, index: pd.Series) -> PriceStats:
     """Compute every price statistic the desk shows and cites for one stock."""
     s = stock.dropna()
     year = s.tail(ONE_YEAR)
+    outcomes = window_outcomes(s, index)
     return PriceStats(
         last_close=float(s.iloc[-1]),
         last_date=s.index[-1].strftime("%Y-%m-%d"),
@@ -99,5 +132,6 @@ def price_stats(stock: pd.Series, index: pd.Series) -> PriceStats:
         low_52w=float(year.min()),
         volatility_pct=annualised_vol(s) * 100,
         beta=beta(s, index),
-        base_rate=base_rate(s, index),
+        base_rate=BaseRate(wins=sum(outcomes), windows=len(outcomes)),
+        backtest=backtest(outcomes),
     )

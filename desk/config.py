@@ -28,6 +28,18 @@ RETRY_AFTER_MAX_SECONDS = 20.0  # wait this long at most for a rate limit to res
 BUSY_COOLDOWN_SECONDS = 60.0  # skip an overloaded or timed-out model for this long
 MAX_COOLDOWN_SECONDS = 3600.0  # re-check an exhausted or disabled model at least hourly
 LLM_TEMPERATURE = 0.2
+# List prices in US dollars per million tokens (input, output), read from the Vercel AI Gateway
+# model list on 10 December 2026: the Groq endpoint for the gpt-oss models, the gateway's own
+# route for the rest. Models missing here (such as direct Gemini free-tier models) are not priced.
+MODEL_PRICES_USD_PER_MILLION = {
+    "openai/gpt-oss-120b": (0.33, 0.71),
+    "openai/gpt-oss-20b": (0.17, 0.36),
+    "google/gemini-2.5-flash": (0.30, 2.50),
+    "deepseek/deepseek-v3.1": (0.25, 0.95),
+    "openai/gpt-5": (1.25, 10.00),
+}
+TOKENS_PER_MILLION = 1_000_000
+USD_TO_INR = 92.43  # Yahoo Finance USDINR=X close on 9 December 2026
 REUSE_UNCHANGED_SECONDS = 1800  # same evidence within this window returns the stored analysis, no model calls
 
 # --- Market data -----------------------------------------------------------
@@ -43,6 +55,7 @@ FORECAST_HORIZON_DAYS = 20  # trading days, about 4 calendar weeks
 FORECAST_HORIZON_LABEL = "4 weeks"
 COIN_FLIP = 0.5  # the no-information probability every forecast is measured against
 PRIOR_PSEUDO_COUNTS = 10  # per side; shrinks the historical base rate toward 50%
+BACKTEST_MIN_WINDOWS = 8  # past windows a backtest forecast needs before it is scored
 LOGIT_STEP_PER_WEIGHT = 0.08
 MAX_TOTAL_LOGIT_SHIFT = 0.6
 PROBABILITY_FLOOR = 0.15
@@ -75,6 +88,7 @@ MAX_REQUEST_BYTES = 64 * 1024
 @dataclass(frozen=True)
 class Settings:
     """API keys and model choices read from the environment."""
+
     groq_api_key: str
     gemini_api_key: str
     groq_model: str

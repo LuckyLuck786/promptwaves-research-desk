@@ -15,6 +15,16 @@ from desk.research.llm import Usage
 DAYS = 600
 DOC = re.compile(r'<doc id="(?P<id>[^"]+)"[^>]*>\n(?P<text>.*?)\n</doc>', re.DOTALL)
 CLAIM_ID = re.compile(r"^(C\d+) \(", re.MULTILINE)
+WRITE_IN = re.compile(r"^Write in (\w+)", re.MULTILINE)
+# One plain sentence per language, so the desk's check that a reply is in the right script passes.
+IN_LANGUAGE = {
+    "English": "Simple summary.",
+    "Hindi": "सरल सारांश।",
+    "Bengali": "সহজ সারাংশ।",
+    "Marathi": "सोपा सारांश.",
+    "Tamil": "எளிய சுருக்கம்.",
+    "Telugu": "సులభమైన సారాంశం.",
+}
 
 
 class FakeMarket:
@@ -31,20 +41,33 @@ class FakeMarket:
         return self._closes
 
     def profile(self, ticker: str) -> dict:
-        return {"industry": "Banks - Regional", "sector": "Financial Services", "marketCap": 1.2e13,
-                "trailingPE": 18.9, "returnOnEquity": 0.142, "revenueGrowth": 0.08}
+        return {
+            "industry": "Banks - Regional",
+            "sector": "Financial Services",
+            "marketCap": 1.2e13,
+            "trailingPE": 18.9,
+            "returnOnEquity": 0.142,
+            "revenueGrowth": 0.08,
+        }
 
     def quarterly_income(self, ticker: str) -> pd.DataFrame:
         cols = [pd.Timestamp("2025-06-30"), pd.Timestamp("2025-03-31")]
-        return pd.DataFrame({cols[0]: [5.0e11, 1.6e11], cols[1]: [4.8e11, 1.7e11]}, index=["Total Revenue", "Net Income"])
+        return pd.DataFrame(
+            {cols[0]: [5.0e11, 1.6e11], cols[1]: [4.8e11, 1.7e11]}, index=["Total Revenue", "Net Income"]
+        )
 
     def news(self, ticker: str) -> list[dict]:
-        return [{"content": {
-            "title": "Bank lifts loan growth outlook after strong quarter",
-            "summary": "Management said deposits grew 15% from a year earlier.",
-            "pubDate": "2026-12-08T10:00:00Z", "provider": {"displayName": "Reuters"},
-            "canonicalUrl": {"url": "https://www.reuters.com/markets/asia/bank-loan-growth"},
-        }}]
+        return [
+            {
+                "content": {
+                    "title": "Bank lifts loan growth outlook after strong quarter",
+                    "summary": "Management said deposits grew 15% from a year earlier.",
+                    "pubDate": "2026-12-08T10:00:00Z",
+                    "provider": {"displayName": "Reuters"},
+                    "canonicalUrl": {"url": "https://www.reuters.com/markets/asia/bank-loan-growth"},
+                }
+            }
+        ]
 
 
 def _first_sentence(text: str) -> str:
@@ -58,6 +81,7 @@ class FakeLLM:
 
     def __init__(self) -> None:
         self.prompts: list[str] = []
+        self.english_replies_left = 0
 
     def describe(self) -> dict:
         return {"groq": "fake-groq", "gemini": "fake-gemini"}
@@ -68,23 +92,54 @@ class FakeLLM:
         px = next((i for i in docs if i.startswith("PX-")), None)
         usage = Usage(role, prefer, "fake", 100, 50, 0.01)
         if role in ("bull", "bear", "skeptic"):
-            claims = [{"claim": f"{role} view based on recent prices.", "doc_id": px,
-                       "quote": _first_sentence(docs[px]), "strength": 2}]
+            claims = [
+                {
+                    "claim": f"{role} view based on recent prices.",
+                    "doc_id": px,
+                    "quote": _first_sentence(docs[px]),
+                    "strength": 2,
+                }
+            ]
             if role == "bear":
-                claims.append({"claim": "Profit fell 42% last quarter.", "doc_id": px,
-                               "quote": "net profit fell 42% in the quarter", "strength": 3})
+                claims.append(
+                    {
+                        "claim": "Profit fell 42% last quarter.",
+                        "doc_id": px,
+                        "quote": "net profit fell 42% in the quarter",
+                        "strength": 3,
+                    }
+                )
             return {"claims": claims}, usage
         if role.endswith("rebuttal"):
             target = CLAIM_ID.search(user)
-            return {"rebuttals": [{"target_claim_id": target.group(1) if target else "C1", "claim": "Prices say otherwise.",
-                                   "doc_id": px, "quote": _first_sentence(docs[px]), "strength": 1}]}, usage
+            return {
+                "rebuttals": [
+                    {
+                        "target_claim_id": target.group(1) if target else "C1",
+                        "claim": "Prices say otherwise.",
+                        "doc_id": px,
+                        "quote": _first_sentence(docs[px]),
+                        "strength": 1,
+                    }
+                ]
+            }, usage
         if role == "judge":
             ids = CLAIM_ID.findall(user)
-            return {"thesis": "Mixed evidence. This stock is a guaranteed winner.",
-                    "factors": [{"claim_id": ids[0], "direction": "up", "weight": 2, "why": "momentum"},
-                                {"claim_id": "C99", "direction": "up", "weight": 3, "why": "invented"}],
-                    "key_risks": ["Rates may rise."], "what_changed": "A new item arrived."}, usage
-        return {"summary": "Simple summary.", "what_the_number_means": "About 55 in 100.", "watch_out": "Prices can fall."}, usage
+            return {
+                "thesis": "Mixed evidence. This stock is a guaranteed winner.",
+                "factors": [
+                    {"claim_id": ids[0], "direction": "up", "weight": 2, "why": "momentum"},
+                    {"claim_id": "C99", "direction": "up", "weight": 3, "why": "invented"},
+                ],
+                "key_risks": ["Rates may rise."],
+                "what_changed": "A new item arrived.",
+            }, usage
+        language = WRITE_IN.search(user).group(1)
+        if self.english_replies_left:  # imitate a model that ignores the language it was asked for
+            self.english_replies_left -= 1
+            language = "English"
+        sentence = IN_LANGUAGE[language]
+        return {"summary": sentence, "what_the_number_means": sentence, "watch_out": sentence}, usage
 
 
 @pytest.fixture

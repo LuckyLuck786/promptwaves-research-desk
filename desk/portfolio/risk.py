@@ -30,8 +30,14 @@ DRAWDOWN_SCALING_ROUNDS = 5
 # Illustrative scenario assumptions: a market move (scaled by each stock's beta) plus sector-specific moves.
 STRESS_SCENARIOS: dict[str, dict] = {
     "Market falls 10%": {"market": -0.10, "sectors": {}},
-    "RBI hikes repo rate by 50 bps": {"market": -0.02, "sectors": {"Banking": -0.04, "Realty": -0.07, "Auto": -0.04, "FMCG": -0.01, "IT": 0.01}},
-    "Crude oil jumps 25%": {"market": -0.02, "sectors": {"Energy": 0.03, "Auto": -0.04, "FMCG": -0.02, "Telecom": -0.01}},
+    "RBI hikes repo rate by 50 bps": {
+        "market": -0.02,
+        "sectors": {"Banking": -0.04, "Realty": -0.07, "Auto": -0.04, "FMCG": -0.01, "IT": 0.01},
+    },
+    "Crude oil jumps 25%": {
+        "market": -0.02,
+        "sectors": {"Energy": 0.03, "Auto": -0.04, "FMCG": -0.02, "Telecom": -0.01},
+    },
     "Global tech sell-off": {"market": -0.03, "sectors": {"IT": -0.08}},
     "2020-style crash: market falls 30%": {"market": -0.30, "sectors": {}},
 }
@@ -40,6 +46,7 @@ STRESS_SCENARIOS: dict[str, dict] = {
 @dataclass
 class Holding:
     """One paper position with its forecast, weight and size."""
+
     ticker: str
     symbol: str
     sector: str
@@ -107,18 +114,32 @@ def build_portfolio(probabilities: dict[str, float], researched: set[str], close
     stress = []
     for name, sc in STRESS_SCENARIOS.items():
         pnl = sum(w[t] * (betas[t] * sc["market"] + sc["sectors"].get(by_ticker[t].sector, 0.0)) for t in w.index)
-        stress.append({"scenario": name, "pnl_pct": round(pnl * 100, 2), "pnl_inr": round(pnl * PAPER_CAPITAL_INR),
-                       "breaches_drawdown_limit": bool(-pnl > MAX_DRAWDOWN_LIMIT)})
+        stress.append(
+            {
+                "scenario": name,
+                "pnl_pct": round(pnl * 100, 2),
+                "pnl_inr": round(pnl * PAPER_CAPITAL_INR),
+                "breaches_drawdown_limit": bool(-pnl > MAX_DRAWDOWN_LIMIT),
+            }
+        )
 
     holdings = []
     for t in w.sort_values(ascending=False).index:
         price = float(closes[t].dropna().iloc[-1])
         shares = math.floor(w[t] * PAPER_CAPITAL_INR / price)
-        holdings.append(Holding(
-            ticker=t, symbol=by_ticker[t].symbol, sector=by_ticker[t].sector, probability=round(probabilities[t], 3),
-            basis="researched" if t in researched else "base rate only", weight=round(float(w[t]), 4),
-            price=round(price, 2), shares=shares, value_inr=round(shares * price, 2),
-        ).to_dict())
+        holdings.append(
+            Holding(
+                ticker=t,
+                symbol=by_ticker[t].symbol,
+                sector=by_ticker[t].sector,
+                probability=round(probabilities[t], 3),
+                basis="researched" if t in researched else "base rate only",
+                weight=round(float(w[t]), 4),
+                price=round(price, 2),
+                shares=shares,
+                value_inr=round(shares * price, 2),
+            ).to_dict()
+        )
 
     invested = sum(h["value_inr"] for h in holdings)
     sector_weights = {}
@@ -126,16 +147,40 @@ def build_portfolio(probabilities: dict[str, float], researched: set[str], close
         sector_weights[h["sector"]] = round(sector_weights.get(h["sector"], 0) + h["weight"], 4)
     largest = max((h["weight"] for h in holdings), default=0.0)
     return {
-        "capital_inr": PAPER_CAPITAL_INR, "invested_inr": round(invested, 2), "cash_inr": round(PAPER_CAPITAL_INR - invested, 2),
-        "holdings": holdings, "sector_weights": sector_weights,
+        "capital_inr": PAPER_CAPITAL_INR,
+        "invested_inr": round(invested, 2),
+        "cash_inr": round(PAPER_CAPITAL_INR - invested, 2),
+        "holdings": holdings,
+        "sector_weights": sector_weights,
         "limits": [
-            {"limit": "Max single position", "max": MAX_POSITION_WEIGHT, "actual": round(largest, 4), "ok": bool(largest <= MAX_POSITION_WEIGHT + 1e-9)},
-            {"limit": "Max single sector", "max": MAX_SECTOR_WEIGHT, "actual": max(sector_weights.values(), default=0.0),
-             "ok": bool(max(sector_weights.values(), default=0.0) <= MAX_SECTOR_WEIGHT + 1e-9)},
-            {"limit": "Min cash", "min": MIN_CASH_WEIGHT, "actual": round(1 - float(w.sum()), 4), "ok": bool(1 - float(w.sum()) >= MIN_CASH_WEIGHT - 1e-9)},
-            {"limit": "Max drawdown (1-year backtest)", "max": MAX_DRAWDOWN_LIMIT, "actual": round(drawdown, 4), "ok": bool(drawdown <= MAX_DRAWDOWN_LIMIT + 1e-9)},
+            {
+                "limit": "Max single position",
+                "max": MAX_POSITION_WEIGHT,
+                "actual": round(largest, 4),
+                "ok": bool(largest <= MAX_POSITION_WEIGHT + 1e-9),
+            },
+            {
+                "limit": "Max single sector",
+                "max": MAX_SECTOR_WEIGHT,
+                "actual": max(sector_weights.values(), default=0.0),
+                "ok": bool(max(sector_weights.values(), default=0.0) <= MAX_SECTOR_WEIGHT + 1e-9),
+            },
+            {
+                "limit": "Min cash",
+                "min": MIN_CASH_WEIGHT,
+                "actual": round(1 - float(w.sum()), 4),
+                "ok": bool(1 - float(w.sum()) >= MIN_CASH_WEIGHT - 1e-9),
+            },
+            {
+                "limit": "Max drawdown (1-year backtest)",
+                "max": MAX_DRAWDOWN_LIMIT,
+                "actual": round(drawdown, 4),
+                "ok": bool(drawdown <= MAX_DRAWDOWN_LIMIT + 1e-9),
+            },
         ],
         "scaled_for_drawdown": bool(scaled_for_drawdown),
-        "var_1d_pct": round(var_1d * 100, 2), "var_20d_pct": round(var_1d * math.sqrt(HORIZON_DAYS) * 100, 2),
-        "var_confidence": VAR_CONFIDENCE, "stress_tests": stress,
+        "var_1d_pct": round(var_1d * 100, 2),
+        "var_20d_pct": round(var_1d * math.sqrt(HORIZON_DAYS) * 100, 2),
+        "var_confidence": VAR_CONFIDENCE,
+        "stress_tests": stress,
     }

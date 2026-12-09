@@ -8,19 +8,54 @@ from urllib.parse import urlparse
 from desk.evidence.models import Trust
 
 OFFICIAL_DOMAINS = (
-    "rbi.org.in", "sebi.gov.in", "nseindia.com", "bseindia.com", "pib.gov.in",
-    "mca.gov.in", "finmin.nic.in", "mospi.gov.in", "gov.in",
+    "rbi.org.in",
+    "sebi.gov.in",
+    "nseindia.com",
+    "bseindia.com",
+    "pib.gov.in",
+    "mca.gov.in",
+    "finmin.nic.in",
+    "mospi.gov.in",
+    "gov.in",
 )
 MEDIA_DOMAINS = (
-    "reuters.com", "bloomberg.com", "economictimes.indiatimes.com", "livemint.com",
-    "business-standard.com", "moneycontrol.com", "thehindubusinessline.com",
-    "financialexpress.com", "cnbctv18.com", "ndtvprofit.com", "thehindu.com", "ft.com",
-    "wsj.com", "apnews.com", "finance.yahoo.com", "hindustantimes.com", "indianexpress.com",
-    "timesofindia.indiatimes.com", "barrons.com", "marketwatch.com", "cnbc.com", "fortune.com", "economist.com",
+    "reuters.com",
+    "bloomberg.com",
+    "economictimes.indiatimes.com",
+    "livemint.com",
+    "business-standard.com",
+    "moneycontrol.com",
+    "thehindubusinessline.com",
+    "financialexpress.com",
+    "cnbctv18.com",
+    "ndtvprofit.com",
+    "thehindu.com",
+    "ft.com",
+    "wsj.com",
+    "apnews.com",
+    "finance.yahoo.com",
+    "hindustantimes.com",
+    "indianexpress.com",
+    "timesofindia.indiatimes.com",
+    "barrons.com",
+    "marketwatch.com",
+    "cnbc.com",
+    "fortune.com",
+    "economist.com",
 )
 SOCIAL_DOMAINS = (
-    "twitter.com", "x.com", "t.me", "telegram.me", "whatsapp.com", "wa.me", "facebook.com",
-    "instagram.com", "reddit.com", "youtube.com", "youtu.be", "sharechat.com",
+    "twitter.com",
+    "x.com",
+    "t.me",
+    "telegram.me",
+    "whatsapp.com",
+    "wa.me",
+    "facebook.com",
+    "instagram.com",
+    "reddit.com",
+    "youtube.com",
+    "youtu.be",
+    "sharechat.com",
 )
 OUTLET_NAME = re.compile(
     r"\b(reuters|bloomberg|economic times|et now|livemint|mint|business standard|moneycontrol|hindu businessline|"
@@ -65,11 +100,14 @@ def classify(source_name: str, url: str | None) -> tuple[Trust, list[str]]:
     if (official or outlet) and host is None:
         flags.append(f'Names "{source_name}" but gives no link to check; add the original link to use it')
     elif official:
-        flags.append(f'Claims to come from an official body ("{source_name}") but the link is on {host}: '
-                     "possible impersonation")
+        flags.append(
+            f'Claims to come from an official body ("{source_name}") but the link is on {host}: possible impersonation'
+        )
     elif outlet and _matches(host, SOCIAL_DOMAINS):
         flags.append(f'Names "{source_name}" but links to social media; treated as unverified')
     elif outlet:
-        flags.append(f'Claims to come from a known news outlet ("{source_name}") but the link is on {host}: '
-                     "possible impersonation")
+        flags.append(
+            f'Claims to come from a known news outlet ("{source_name}") but the link is on {host}: '
+            "possible impersonation"
+        )
     return Trust.UNVERIFIED, flags

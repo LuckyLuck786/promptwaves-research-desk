@@ -10,6 +10,7 @@ MARKET_WIDE = "MARKET"
 @dataclass(frozen=True)
 class Stock:
     """One watchlist stock: Yahoo ticker, company name, sector and press aliases."""
+
     ticker: str
     name: str
     sector: str

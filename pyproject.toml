@@ -21,10 +21,14 @@ line-length = 120
 target-version = "py312"
 
 [tool.ruff.lint]
-# pycodestyle, pyflakes, bugbear, bandit security checks, pyupgrade, simplify, import order,
-# docstrings on public code, no unnamed magic numbers, performance anti-patterns
-select = ["E", "F", "W", "B", "S", "UP", "SIM", "I", "D1", "PLR2004", "PERF"]
-ignore = ["E501", "D105", "D107"]  # long prompt strings read better unwrapped; dunder methods explain themselves
+# pycodestyle (including the 120-character line limit), pyflakes, bugbear, bandit security checks,
+# pyupgrade, simplify, import order, docstrings on public code, function complexity,
+# no unnamed magic numbers, performance anti-patterns
+select = ["E", "F", "W", "B", "S", "UP", "SIM", "I", "D1", "C90", "PLR2004", "PERF"]
+ignore = ["D105", "D107"]  # dunder methods explain themselves
+
+[tool.ruff.lint.mccabe]
+max-complexity = 10
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S101", "S105", "S106", "D1", "PLR2004"]  # asserts, fake keys and literal expectations are fine in tests

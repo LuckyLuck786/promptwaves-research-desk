@@ -30,6 +30,7 @@ TRUST_MULTIPLIER = {Trust.DATA: 1.0, Trust.OFFICIAL: 1.0, Trust.MEDIA: 0.7, Trus
 @dataclass
 class Factor:
     """One verified claim the judge weighted, and how far it moved the forecast."""
+
     claim_id: str
     direction: int  # +1 helps outperformance, -1 hurts it
     weight: int
@@ -45,6 +46,7 @@ class Factor:
 @dataclass
 class Forecast:
     """A dated, checkable probability that the stock beats the index."""
+
     ticker: str
     probability: float
     base_rate: float
@@ -72,8 +74,10 @@ def _sigmoid(x: float) -> float:
 
 def combine(base_rate: float, factors: list[Factor]) -> float:
     """Base rate plus capped evidence shifts, clipped away from certainty."""
-    raw = [f.direction * min(max(f.weight, 0), MAX_FACTOR_WEIGHT) * LOGIT_STEP_PER_WEIGHT * TRUST_MULTIPLIER[f.trust]
-           for f in factors]
+    raw = [
+        f.direction * min(max(f.weight, 0), MAX_FACTOR_WEIGHT) * LOGIT_STEP_PER_WEIGHT * TRUST_MULTIPLIER[f.trust]
+        for f in factors
+    ]
     total = sum(raw)
     scale = MAX_TOTAL_LOGIT_SHIFT / abs(total) if abs(total) > MAX_TOTAL_LOGIT_SHIFT else 1.0
     start = _logit(base_rate)
@@ -83,16 +87,22 @@ def combine(base_rate: float, factors: list[Factor]) -> float:
     return min(max(p, PROBABILITY_FLOOR), PROBABILITY_CEILING)
 
 
-def make_forecast(ticker: str, symbol: str, base_rate: float, factors: list[Factor], today: date | None = None) -> Forecast:
+def make_forecast(
+    ticker: str, symbol: str, base_rate: float, factors: list[Factor], today: date | None = None
+) -> Forecast:
     """Combine the base rate and weighted factors into a dated forecast."""
     p = combine(base_rate, factors)
     made = today or date.today()
     direction = "outperform" if p >= COIN_FLIP else "underperform"
     pct = round(p * 100)
     return Forecast(
-        ticker=ticker, probability=round(p, 3), base_rate=round(base_rate, 3), direction=direction,
+        ticker=ticker,
+        probability=round(p, 3),
+        base_rate=round(base_rate, 3),
+        direction=direction,
         statement=f"{pct}% chance {symbol} beats the {BENCHMARK_NAME} over the next {FORECAST_HORIZON_LABEL}",
-        horizon=FORECAST_HORIZON_LABEL, made_on=made.isoformat(),
-        resolves_on=(made + timedelta(days=HORIZON_CALENDAR_DAYS)).isoformat(), factors=factors,
+        horizon=FORECAST_HORIZON_LABEL,
+        made_on=made.isoformat(),
+        resolves_on=(made + timedelta(days=HORIZON_CALENDAR_DAYS)).isoformat(),
+        factors=factors,
     )
-

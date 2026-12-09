@@ -12,8 +12,16 @@ OK_GROQ = {"choices": [{"message": {"content": '{"ok": true}'}}], "usage": {"pro
 OK_GEMINI = {"candidates": [{"content": {"parts": [{"text": '{"ok": true}'}]}}], "usageMetadata": {}}
 
 
-GATEWAY_ONLY_GEMINI = Settings(groq_api_key="g", gemini_api_key="", groq_model="gq", gemini_model="gm", judge_model="gj",
-                               gateway_api_key="v", gateway_model="vg", gateway_judge_model="vj")
+GATEWAY_ONLY_GEMINI = Settings(
+    groq_api_key="g",
+    gemini_api_key="",
+    groq_model="gq",
+    gemini_model="gm",
+    judge_model="gj",
+    gateway_api_key="v",
+    gateway_model="vg",
+    gateway_judge_model="vj",
+)
 
 
 def router(script: dict[str, list[httpx.Response]], settings: Settings = SETTINGS):
@@ -38,7 +46,9 @@ def run(r: LLMRouter, prefer: str, lead: str | None = None):
 
 
 def test_lead_model_is_tried_first_and_falls_back_when_overloaded():
-    r, calls = router({"gj": [httpx.Response(503, json={"error": "high demand"})], "gm": [httpx.Response(200, json=OK_GEMINI)]})
+    r, calls = router(
+        {"gj": [httpx.Response(503, json={"error": "high demand"})], "gm": [httpx.Response(200, json=OK_GEMINI)]}
+    )
     data, usage = run(r, GEMINI, lead="gj")
     assert data == {"ok": True}
     assert [m for m, _ in calls] == ["gj", "gm"]
@@ -64,19 +74,27 @@ def test_gateway_takes_the_gemini_roles_when_there_is_no_gemini_key():
     _, usage = run(r, GEMINI)
     assert usage.provider == GATEWAY and usage.model == "vg" and not usage.fallback
     assert calls[0][1]["reasoning_effort"] == "low" and "temperature" not in calls[0][1]
-    assert r.describe() == {"groq": "gq > openai/gpt-oss-20b", "vercel": "vg > deepseek/deepseek-v3.1", "judge": "vj first"}
+    assert r.describe() == {
+        "groq": "gq > openai/gpt-oss-20b",
+        "vercel": "vg > deepseek/deepseek-v3.1",
+        "judge": "vj first",
+    }
 
 
 def test_gateway_judge_model_is_tried_first_then_the_gateway_chain():
-    r, calls = router({"vj": [httpx.Response(503, json={})], "vg": [httpx.Response(200, json=OK_GROQ)]}, GATEWAY_ONLY_GEMINI)
+    r, calls = router(
+        {"vj": [httpx.Response(503, json={})], "vg": [httpx.Response(200, json=OK_GROQ)]}, GATEWAY_ONLY_GEMINI
+    )
     _, usage = run(r, GEMINI, lead=r.judge_model)
     assert [m for m, _ in calls] == ["vj", "vg"] and usage.provider == GATEWAY
 
 
 def test_rate_limited_groq_roles_fall_over_to_the_gateway():
     limited = httpx.Response(429, headers={"retry-after": "60"}, json={})
-    r, calls = router({"gq": [limited], "openai/gpt-oss-20b": [limited], "vg": [httpx.Response(200, json=OK_GROQ)]},
-                      GATEWAY_ONLY_GEMINI)
+    r, calls = router(
+        {"gq": [limited], "openai/gpt-oss-20b": [limited], "vg": [httpx.Response(200, json=OK_GROQ)]},
+        GATEWAY_ONLY_GEMINI,
+    )
     _, usage = run(r, GROQ)
     assert [m for m, _ in calls] == ["gq", "openai/gpt-oss-20b", "vg"] and usage.provider == GATEWAY
 
@@ -141,8 +159,14 @@ def test_short_gemini_retry_delay_in_the_body_is_waited_out():
 
 def test_resting_models_of_the_other_provider_are_not_reported():
     exhausted = httpx.Response(429, json={"error": {"details": [{"retryDelay": "600s"}]}})
-    r, _ = router({"gm": [exhausted], "gemini-3.8-flash": [exhausted], "gemini-3.6-flash": [exhausted],
-                   "gq": [httpx.Response(200, json=OK_GROQ)]})
+    r, _ = router(
+        {
+            "gm": [exhausted],
+            "gemini-3.8-flash": [exhausted],
+            "gemini-3.6-flash": [exhausted],
+            "gq": [httpx.Response(200, json=OK_GROQ)],
+        }
+    )
     run(r, GEMINI)  # puts every Gemini model to rest, answered by Groq
     _, usage = run(r, GROQ)
     assert usage.model == "gq" and usage.skipped == [] and not usage.fallback

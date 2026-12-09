@@ -19,15 +19,17 @@ NUMBER_TOLERANCE = 0.051
 NUMBER = re.compile(r"(?<![a-z])[-+]?\d+(?:\.\d+)?")
 DIGIT_COMMA = re.compile(r"(?<=\d),(?=\d)")
 # Phrases from the task framing itself; their numbers are not factual claims.
-FRAMING = re.compile(r"nifty\s*50|\d+\s*(?:-|\s)?(?:trading[- ])?(?:day|week|month|year)s?\b|\bq[1-4]\b|\bfy\s?\d+", re.IGNORECASE)
+FRAMING = re.compile(
+    r"nifty\s*50|\d+\s*(?:-|\s)?(?:trading[- ])?(?:day|week|month|year)s?\b|\bq[1-4]\b|\bfy\s?\d+", re.IGNORECASE
+)
 HYPHENS = "‐‑‒–—−"  # models often write non-breaking or typographic hyphens
-TRANSLATE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "₹": "rs ",
-                           **{h: "-" for h in HYPHENS}})
+TRANSLATE = str.maketrans({"‘": "'", "’": "'", "“": '"', "”": '"', "₹": "rs ", **{h: "-" for h in HYPHENS}})
 
 
 @dataclass
 class Claim:
     """One agent claim with its cited document, quote and verification result."""
+
     id: str
     agent: str
     claim: str
@@ -61,7 +63,7 @@ def _find_quote(quote: str, text: str) -> str | None:
     if quote in text:
         return quote
     m = SequenceMatcher(None, text, quote, autojunk=False).find_longest_match(0, len(text), 0, len(quote))
-    return text[m.a:m.a + m.size] if m.size >= FUZZY_MATCH_RATIO * len(quote) else None
+    return text[m.a : m.a + m.size] if m.size >= FUZZY_MATCH_RATIO * len(quote) else None
 
 
 def _find_pieces(quote: str, text: str) -> list[str]:

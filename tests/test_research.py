@@ -1,10 +1,11 @@
 import asyncio
 
 import pandas as pd
+import pytest
 
 from desk.config import MAX_DRAWDOWN_LIMIT, MAX_POSITION_WEIGHT, MAX_SECTOR_WEIGHT, MIN_CASH_WEIGHT, PROBABILITY_CEILING
 from desk.evidence.models import Document, Trust
-from desk.market.stats import base_rate
+from desk.market.stats import COIN_FLIP_BRIER, backtest, base_rate
 from desk.market.universe import WATCHLIST
 from desk.portfolio.risk import build_portfolio, max_drawdown
 from desk.research.citations import Claim, verify
@@ -13,19 +14,30 @@ from desk.research.pipeline import Desk
 from tests.conftest import DOC as DOC_TAG
 from tests.conftest import FakeLLM
 
-DOC = Document(id="PX-TEST", ticker="TEST.NS", title="t", kind="price_stats", source_name="data", url=None,
-               published_at=None, trust=Trust.DATA,
-               text="Test Co last close Rs 1,234.50 on 2026-12-09. 20-day return +3.10% versus NIFTY 50 +1.20%.")
+DOC = Document(
+    id="PX-TEST",
+    ticker="TEST.NS",
+    title="t",
+    kind="price_stats",
+    source_name="data",
+    url=None,
+    published_at=None,
+    trust=Trust.DATA,
+    text="Test Co last close Rs 1,234.50 on 2026-12-09. 20-day return +3.10% versus NIFTY 50 +1.20%.",
+)
 
 
 def claim(text: str, quote: str, doc_id: str = "PX-TEST") -> Claim:
-    return verify(Claim(id="C1", agent="bull", claim=text, doc_id=doc_id, quote=quote, strength=2, stance="bull"),
-                  {DOC.id: DOC})
+    return verify(
+        Claim(id="C1", agent="bull", claim=text, doc_id=doc_id, quote=quote, strength=2, stance="bull"), {DOC.id: DOC}
+    )
 
 
 # ---- citations -------------------------------------------------------------------
 def test_exact_quote_with_matching_numbers_is_verified():
-    assert claim("It returned 3.10% in 20 days, beating the NIFTY 50.", "20-day return +3.10% versus NIFTY 50 +1.20%").verified
+    assert claim(
+        "It returned 3.10% in 20 days, beating the NIFTY 50.", "20-day return +3.10% versus NIFTY 50 +1.20%"
+    ).verified
 
 
 def test_comma_and_currency_formatting_do_not_break_matching():
@@ -75,6 +87,24 @@ def test_base_rate_counts_non_overlapping_windows():
     br = base_rate(stock, index, horizon=20)
     assert br.windows == 5 and br.wins == 5
     assert 0.5 < br.shrunk < br.raw
+
+
+def test_backtest_forecasts_each_window_only_from_earlier_ones():
+    # After 8 straight wins the shrunk forecast is (8 + 10) / (8 + 20); the 9th window is a loss.
+    result = backtest([True] * 8 + [False], min_history=8)
+    assert result.forecasts == 1
+    assert result.brier == pytest.approx((18 / 28) ** 2)
+    assert result.brier > COIN_FLIP_BRIER and not result.beats_coin_flip
+
+
+def test_backtest_beats_a_coin_flip_on_a_steady_winner():
+    result = backtest([True] * 30, min_history=8)
+    assert result.forecasts == 22 and result.beats_coin_flip
+
+
+def test_backtest_without_enough_history_scores_nothing():
+    result = backtest([True] * 5)
+    assert result.forecasts == 0 and not result.beats_coin_flip
 
 
 # ---- portfolio --------------------------------------------------------------------
@@ -130,16 +160,26 @@ def test_old_quarterly_results_are_labelled_stale_and_profile_is_dated():
 
 def test_near_verbatim_quote_keeps_the_real_passage_for_highlighting():
     c = claim("It returned 3.10% in 20 days.", "Test Co last close Rs 1,234.50 on 2026-12-09. 20-day return +3.10% vs")
-    assert c.verified and c.match.startswith("test co last close") and c.match in "test co last close rs 1234.50 on 2026-12-09. 20-day return +3.10% versus nifty 50 +1.20"
+    assert (
+        c.verified
+        and c.match.startswith("test co last close")
+        and c.match in "test co last close rs 1234.50 on 2026-12-09. 20-day return +3.10% versus nifty 50 +1.20"
+    )
 
 
 def test_stitched_quote_passes_only_when_every_piece_is_verbatim():
-    assert claim("It closed at 1234.50 and returned 3.10%.", "last close Rs 1,234.50 ... 20-day return +3.10% versus NIFTY 50").verified
-    assert claim("It returned 3.10% after closing at 1234.50.",
-                 "20-day return +3.10% versus NIFTY 50 +1.20%. Test Co last close Rs 1,234.50 on 2026-12-09").verified
+    assert claim(
+        "It closed at 1234.50 and returned 3.10%.", "last close Rs 1,234.50 ... 20-day return +3.10% versus NIFTY 50"
+    ).verified
+    assert claim(
+        "It returned 3.10% after closing at 1234.50.",
+        "20-day return +3.10% versus NIFTY 50 +1.20%. Test Co last close Rs 1,234.50 on 2026-12-09",
+    ).verified
     assert not claim("It returned 3.10%.", "20-day return +3.10% ... profit jumped 40% this quarter").verified
     # a number living only in a piece too short to check cannot support the claim
-    assert not claim("Sales hit 99 crore and it returned 3.10%.", "Rs 99 ... 20-day return +3.10% versus NIFTY 50").verified
+    assert not claim(
+        "Sales hit 99 crore and it returned 3.10%.", "Rs 99 ... 20-day return +3.10% versus NIFTY 50"
+    ).verified
 
 
 # ---- debate hygiene and "what changed" ----------------------------------------
@@ -166,7 +206,9 @@ def test_rebuttal_that_repeats_the_opposing_claim_is_discarded(market):
 def test_what_changed_is_filled_in_when_the_judge_leaves_it_empty(market):
     desk = Desk(market, EchoingLLM())
     asyncio.run(desk.analyze("HDFCBANK.NS"))
-    asyncio.run(desk.add_feed_item("Bank deposits rise in November", "", "Reuters", "https://www.reuters.com/x", "HDFCBANK.NS"))
+    asyncio.run(
+        desk.add_feed_item("Bank deposits rise in November", "", "Reuters", "https://www.reuters.com/x", "HDFCBANK.NS")
+    )
     second = asyncio.run(desk.analyze("HDFCBANK.NS"))
     assert second["what_changed"].startswith("New since the last run: FD-1 (accepted)")
     assert "The forecast moved from" in second["what_changed"]
@@ -179,8 +221,14 @@ class FeedCitingLLM(FakeLLM):
         data, usage = await super().json(role, prefer, system, user, lead_model)
         feed = next((m["id"] for m in DOC_TAG.finditer(user) if m["id"].startswith("FD-")), None)
         if role == "bear" and feed:
-            data["claims"] = [{"claim": "The regulator raised rates.", "doc_id": feed,
-                               "quote": "RBI raises repo rate by 50 basis points", "strength": 3}]
+            data["claims"] = [
+                {
+                    "claim": "The regulator raised rates.",
+                    "doc_id": feed,
+                    "quote": "RBI raises repo rate by 50 basis points",
+                    "strength": 3,
+                }
+            ]
         if role == "judge":
             data["factors"] = data["factors"][:1]
         return data, usage
@@ -188,7 +236,9 @@ class FeedCitingLLM(FakeLLM):
 
 def test_a_cited_live_feed_item_always_counts_in_the_forecast(market):
     desk = Desk(market, FeedCitingLLM())
-    asyncio.run(desk.add_feed_item("RBI raises repo rate by 50 basis points", "", "RBI", "https://rbi.org.in/x", "MARKET"))
+    asyncio.run(
+        desk.add_feed_item("RBI raises repo rate by 50 basis points", "", "RBI", "https://rbi.org.in/x", "MARKET")
+    )
     report = asyncio.run(desk.analyze("HDFCBANK.NS"))
     feed_claims = [c for c in report["claims"] if c["doc_id"] == "FD-1" and c["verified"]]
     assert feed_claims
