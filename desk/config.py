@@ -62,6 +62,11 @@ FEED_SOURCE_MAX = 120
 FEED_URL_MAX = 500
 FEED_MAX_ITEMS = 200
 
+# --- Abuse limits ------------------------------------------------------------
+# Requests per client per window on the endpoints that spend model budget or add state.
+RATE_LIMIT_WINDOW_SECONDS = 600
+RATE_LIMITS = {"analyze": 12, "feed": 30, "explain": 20}
+
 
 @dataclass(frozen=True)
 class Settings:

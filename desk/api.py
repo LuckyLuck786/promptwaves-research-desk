@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from collections import defaultdict, deque
 from pathlib import Path
 from urllib.parse import urlparse
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, field_validator
@@ -21,6 +23,8 @@ from desk.config import (
     MAX_POSITION_WEIGHT,
     MAX_SECTOR_WEIGHT,
     MIN_CASH_WEIGHT,
+    RATE_LIMIT_WINDOW_SECONDS,
+    RATE_LIMITS,
     load_settings,
 )
 from desk.market.prices import SOURCE_NAME, MarketDataError, YahooMarket
@@ -39,7 +43,30 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
     "X-Frame-Options": "DENY",
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+    "Permissions-Policy": "camera=(), microphone=(), geolocation=(), payment=(), usb=()",
+    "Cross-Origin-Opener-Policy": "same-origin",
 }
+
+
+class RateLimiter:
+    """Sliding-window request limits per client, so nobody can drain the model budget in a loop."""
+
+    def __init__(self, limits: dict[str, int], window_seconds: float) -> None:
+        self._limits = limits
+        self._window = window_seconds
+        self._hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+
+    def check(self, action: str, client: str) -> None:
+        now = time.monotonic()
+        hits = self._hits[(action, client)]
+        while hits and now - hits[0] >= self._window:
+            hits.popleft()
+        if len(hits) >= self._limits[action]:
+            retry = int(self._window - (now - hits[0])) + 1
+            raise HTTPException(429, f"Too many requests. Try again in {retry} seconds.",
+                                headers={"Retry-After": str(retry)})
+        hits.append(now)
 
 
 class FeedItemIn(BaseModel):
@@ -68,10 +95,16 @@ class FeedItemIn(BaseModel):
         return v
 
 
-def create_app(desk: Desk | None = None) -> FastAPI:
+def create_app(desk: Desk | None = None, limits: dict[str, int] | None = None) -> FastAPI:
     desk = desk or Desk(YahooMarket(), LLMRouter(load_settings()))
     app = FastAPI(title="Signal Desk", description="Multi-agent AI research desk for Indian stocks. Education only.")
     analyses = asyncio.Semaphore(MAX_CONCURRENT_ANALYSES)
+    limiter = RateLimiter(limits or RATE_LIMITS, RATE_LIMIT_WINDOW_SECONDS)
+
+    def limited(action: str):
+        async def check(request: Request) -> None:
+            limiter.check(action, request.client.host if request.client else "unknown")
+        return Depends(check)
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -118,12 +151,12 @@ def create_app(desk: Desk | None = None) -> FastAPI:
     async def feed():
         return await desk.screened_feed()
 
-    @app.post("/api/feed", status_code=201)
+    @app.post("/api/feed", status_code=201, dependencies=[limited("feed")])
     async def add_feed(item: FeedItemIn):
         doc = await desk.add_feed_item(item.title, item.body, item.source_name, item.url, item.ticker)
         return doc.to_dict()
 
-    @app.post("/api/analyze/{ticker}")
+    @app.post("/api/analyze/{ticker}", dependencies=[limited("analyze")])
     async def analyze(ticker: str):
         async with analyses:
             return await desk.analyze(_known(ticker))
@@ -135,7 +168,7 @@ def create_app(desk: Desk | None = None) -> FastAPI:
             raise HTTPException(404, "No analysis yet for this stock")
         return found
 
-    @app.get("/api/explain/{ticker}")
+    @app.get("/api/explain/{ticker}", dependencies=[limited("explain")])
     async def explain(ticker: str, lang: str = "en"):
         if lang not in LANGUAGES:
             raise HTTPException(400, f"lang must be one of {sorted(LANGUAGES)}")

@@ -11,4 +11,4 @@ COPY desk ./desk
 USER app
 ENV PATH="/app/.venv/bin:$PATH" PORT=8080
 EXPOSE 8080
-CMD ["sh", "-c", "exec uvicorn desk.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers"]
+CMD ["sh", "-c", "exec uvicorn desk.main:app --host 0.0.0.0 --port ${PORT} --proxy-headers --forwarded-allow-ips '*'"]

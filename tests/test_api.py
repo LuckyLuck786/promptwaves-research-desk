@@ -19,6 +19,17 @@ def test_pages_and_security_headers(client):
         assert r.status_code == 200
         assert "default-src 'self'" in r.headers["content-security-policy"]
         assert r.headers["x-content-type-options"] == "nosniff"
+        assert "max-age" in r.headers["strict-transport-security"]
+        assert "camera=()" in r.headers["permissions-policy"]
+
+
+def test_rate_limit_answers_429_with_retry_after(market, llm):
+    limited = TestClient(create_app(Desk(market, llm), limits={"feed": 2, "analyze": 1, "explain": 1}))
+    item = {"title": "RBI policy note", "source_name": "Reserve Bank of India", "url": "https://www.rbi.org.in/x"}
+    assert [limited.post("/api/feed", json=item).status_code for _ in range(2)] == [201, 201]
+    blocked = limited.post("/api/feed", json=item)
+    assert blocked.status_code == 429 and int(blocked.headers["retry-after"]) > 0
+    assert limited.get("/api/watchlist").status_code == 200  # read-only endpoints are not limited
 
 
 def test_watchlist(client):
