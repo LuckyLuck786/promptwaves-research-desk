@@ -8,6 +8,19 @@ Three AI analysts (bull, bear, skeptic) research an NSE stock from live market d
 
 > Education only, not investment advice. Paper trades only. No real money, no broker connection.
 
+## Chosen vertical
+
+**Signal in the noise** (the PromptWaves problem statement). The persona is a first-time retail investor in India who sees a steady stream of tips, headlines and WhatsApp forwards about NSE stocks. They need to know which signals are real, what the real ones imply for a stock over the next month, and how much risk a position would carry, in language they understand.
+
+## Approach and logic
+
+1. **Screen before reasoning.** Every document gets a trust tier from its link's domain, never from the name it claims. Prompt injections are quarantined, unverified allegations and price claims are held until an official source or a second independent outlet confirms them, and coordinated hype is rejected. Models never see rejected text.
+2. **Debate on evidence only.** A bull, a bear and a skeptic argue with opposing mandates, then rebut each other. Every claim must quote a passage from a cited document, and code checks that the quote and every number in the claim are really there. Claims that fail are discarded and shown with the reason.
+3. **The judge chooses, code computes.** The judge picks and weights verified claims. The probability comes from deterministic code: the stock's historical base rate, moved by capped, trust-weighted log-odds shifts. A model can't invent the number.
+4. **Risk before size.** The paper portfolio sizes positions by edge over a coin flip divided by volatility, then enforces hard limits on position, sector, cash and drawdown, and reports 1-day VaR and stress tests.
+5. **Explain for the user.** Each result is explained in plain English or Hindi with a risk disclosure. Guardrails strip promissory language ("guaranteed", "can't lose").
+6. **Use the user's context.** Each run is compared with the previous forecast for the same stock and says what changed. A stock whose evidence hasn't changed is not re-run, and any new feed item a user adds is screened and, if accepted, weighed in the next run.
+
 ## How it works
 
 ```mermaid
@@ -61,10 +74,11 @@ Open http://127.0.0.1:8000. Optional overrides: `GROQ_MODEL`, `GEMINI_MODEL` and
 ## Test
 
 ```bash
-uv run pytest
+uv run pytest --cov=desk       # 80 tests, 93% line coverage
+uv run ruff check desk tests   # lint, including bandit security rules
 ```
 
-The tests run offline against a fake market and a scripted LLM. They cover injection detection (including disguised injections and ordinary news that must not be flagged), verify-first screening, citation checking, model fallback and rate-limit handling, forecast math, risk limits, guardrails, and a full API run through all three Market Shock cases. GitHub Actions runs them on every push. [docs/evaluation.md](docs/evaluation.md) records the live Market Shock run, the attack battery and what was fixed as a result.
+The tests run offline against a fake market and a scripted LLM. They cover injection detection (including disguised injections and ordinary news that must not be flagged), verify-first screening, citation checking, model fallback and rate-limit handling, forecast math, risk limits, guardrails, and a full API run through all three Market Shock cases. GitHub Actions runs the linter and the tests on every push and fails if coverage drops below 90%. [docs/evaluation.md](docs/evaluation.md) records the live Market Shock run, the attack battery and what was fixed as a result.
 
 ## API
 
@@ -118,6 +132,24 @@ To use the Vercel AI Gateway instead of a direct Gemini key, store `AI_GATEWAY_A
 ## AI coding assistant disclosure
 
 This project was built with help from **Claude Code** (Anthropic) as an AI coding assistant, as allowed by the hackathon rules.
+
+## Assumptions
+
+- **Question:** will the stock beat the NIFTY 50 (`^NSEI`) over the next 20 trading days (about 4 weeks), measured on adjusted daily closes?
+- **Universe:** 12 large, liquid NSE stocks across eight sectors, listed in `desk/market/universe.py`.
+- **Base rate:** the share of past non-overlapping 20-day windows over 3 years in which the stock beat the index, shrunk toward 50% with 10 pseudo-counts per side.
+- **Evidence weight:** all evidence together can move the forecast by at most 0.6 log-odds, and the forecast stays between 15% and 85%. The desk should never sound certain about a 4-week market call.
+- **Trust:** exchanges, regulators, the RBI and listed news outlets are trusted by domain. Everything else is unverified until corroborated.
+- **Paper portfolio:** ₹10,00,000 of paper capital, long only, no fees or slippage modelled, at most 20% in one stock and 35% in one sector, at least 10% cash, and positions scaled down if the backtested drawdown exceeds 15%.
+- **Data:** Yahoo Finance daily data is taken as accurate but can lag by a day; quarterly results can lag by a quarter.
+
+## Security
+
+- API keys come from environment variables (Secret Manager on Cloud Run) and are never in the code, image or git history.
+- Every response carries a strict Content-Security-Policy (no inline or third-party scripts), HSTS, `X-Frame-Options: DENY`, `nosniff`, `no-referrer` and a Permissions-Policy.
+- All input is validated at the boundary: feed fields have length limits, links must be http(s), and tickers and languages are checked against fixed lists.
+- Endpoints that spend model budget or add state are rate-limited per client (analyze 12, feed 30, explain 20 requests per 10 minutes) and answer 429 with `Retry-After`.
+- Provider error bodies stay in server logs; users see a short reason only. The container runs as a non-root user, and dependency versions are pinned in `uv.lock`.
 
 ## Limitations
 
